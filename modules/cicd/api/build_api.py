@@ -47,8 +47,10 @@ def trigger_build():
         return error_response('请选择项目', 400)
 
     triggered_by = g.current_user.display_name() if g.current_user else 'system'
+    from modules.cicd.services.fixed_ip import truthy
+    fixed_ip = truthy(data.get('fixed_ip', False))
     build, err = build_service.trigger_build(project_id, environment_id, branch, triggered_by, services,
-                                             project_type, multi_item_id=multi_item_id)
+                                             project_type, multi_item_id=multi_item_id, fixed_ip=fixed_ip)
     if err:
         return error_response(err, 400)
     return success_response(build.to_dict(), '构建已提交')
@@ -657,6 +659,7 @@ def builds_env_frames(app_obj, environment_id):
                 'project_type': b.project_type or 'backend',
                 'branch': b.branch or '',
                 'batch_id': b.batch_id,
+                'fixed_ip': bool(getattr(b, 'fixed_ip', False)),
                 'current_step': _build_current_step(b.build_no),
             } for b in builds]
         yield {'environment_id': environment_id, 'builds': items}

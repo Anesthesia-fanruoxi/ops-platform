@@ -61,12 +61,14 @@ def build_item(item_id):
     if not env_id:
         return error_response('请选择环境', 400)
     from flask import g
+    from modules.cicd.services.fixed_ip import truthy
     user = getattr(g, 'current_user', None)
     triggered_by = (getattr(user, 'username', '') or 'system') if user else 'system'
     build, err = multi_repo_service.trigger_item_build(
         item_id, env_id, data.get('branch') or 'master', triggered_by,
         maven_settings_id=data.get('maven_settings_id'),
-        service_names=data.get('services') or None)
+        service_names=data.get('services') or None,
+        fixed_ip=truthy(data.get('fixed_ip', False)))
     if err:
         return error_response(err, 400)
     return success_response({'build_id': build.id, 'build_no': build.build_no}, '构建已触发')
@@ -79,13 +81,15 @@ def build_items(tpl_id):
     if not env_id:
         return error_response('请选择环境', 400)
     from flask import g
+    from modules.cicd.services.fixed_ip import truthy
     user = getattr(g, 'current_user', None)
     triggered_by = (getattr(user, 'username', '') or 'system') if user else 'system'
     result, err = multi_repo_service.trigger_items_build(
         tpl_id, data.get('item_ids') or [], env_id,
         data.get('branch') or 'master', triggered_by,
         maven_settings_id=data.get('maven_settings_id'),
-        service_names=data.get('services') or None)
+        service_names=data.get('services') or None,
+        fixed_ip=truthy(data.get('fixed_ip', False)))
     if err:
         return error_response(err, 400)
     batch, builds = result

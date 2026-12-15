@@ -20,6 +20,7 @@ const SvcMixinQuickBuild = {
       serviceOptions: [],
       servicesLoaded: false,
       buildTriggering: false,
+      buildFixedIp: false,  // 本次发版绑定固定IP出口（每次打开默认不绑定，不写入偏好记忆）
       multiBuildMode: false,
       multiTemplateId: null,
       multiServiceItemMap: {},
@@ -149,6 +150,7 @@ const SvcMixinQuickBuild = {
       this.serviceToggles = {};
       this.serviceOptions = [];
       this.servicesLoaded = false;
+      this.buildFixedIp = false;
       this.multiBuildMode = false;
       this.multiTemplateId = null;
       this.multiServiceItemMap = {};
@@ -359,6 +361,7 @@ const SvcMixinQuickBuild = {
           item_ids: itemIds,
           branch: this.buildBranch.trim(),
           maven_settings_id: null,
+          fixed_ip: this.buildFixedIp,
         };
         if (this.buildType !== 'frontend') payload.services = selected;
         ajax('POST', '/api/cicd/multi-templates/' + this.multiTemplateId + '/build-batch', payload, (res) => {
@@ -392,7 +395,8 @@ const SvcMixinQuickBuild = {
         environment_id: env.id,
         branch: this.buildBranch.trim(),
         services: services,
-        project_type: this.buildType
+        project_type: this.buildType,
+        fixed_ip: this.buildFixedIp
       }, (res) => {
         this.buildTriggering = false;
         if (res.code === 200) {

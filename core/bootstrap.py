@@ -186,6 +186,9 @@ def init_db(app):
             if 'batch_id' not in columns:
                 cursor.execute(_add_col_sql('cicd_builds', 'batch_id', 'INT NULL'))
                 conn.commit()
+            if 'fixed_ip' not in columns:
+                cursor.execute(_add_col_sql('cicd_builds', 'fixed_ip', 'BOOLEAN DEFAULT 0'))
+                conn.commit()
             conn.close()
         except Exception:
             pass

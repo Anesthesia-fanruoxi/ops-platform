@@ -100,7 +100,7 @@ const SvcMixinBuildProgress = {
     },
     onBuildRecordClick(row) {
       this.buildRecordsVisible = false;
-      this.openProgressDrawer({ id: row.id, build_no: row.build_no, status: row.status, project_type: row.project_type, branch: row.branch });
+      this.openProgressDrawer({ id: row.id, build_no: row.build_no, status: row.status, project_type: row.project_type, branch: row.branch, fixed_ip: row.fixed_ip });
     },
     onBatchRecordClick(row) {
       this.buildRecordsVisible = false;
@@ -116,7 +116,7 @@ const SvcMixinBuildProgress = {
       const b = this.lastBuild;
       if (!b) return;
       if (b.batch_id) this.openBatchDrawer(b.batch_id);
-      else this.openProgressDrawer({ id: b.id, build_no: b.build_no, status: b.status, project_type: b.project_type, branch: b.branch });
+      else this.openProgressDrawer({ id: b.id, build_no: b.build_no, status: b.status, project_type: b.project_type, branch: b.branch, fixed_ip: b.fixed_ip });
     },
     // ═══════════ 多仓批次进度抽屉 ═══════════
     // 多仓一次发版 = 一个批次，抽屉内按服务逐行展示各自构建状态；
@@ -156,6 +156,7 @@ const SvcMixinBuildProgress = {
       this.openProgressDrawer({
         id: row.build_id, build_no: row.build_no, status: row.status,
         project_type: row.project_type || 'backend', branch: row.branch,
+        fixed_ip: row.fixed_ip,
       });
     },
     // ═══════════ 构建进度抽屉（与环境信息页一致） ═══════════
@@ -383,7 +384,7 @@ const SvcMixinBuildProgress = {
             const builds = d.builds || [];
             const run = builds.find(b => b.status === 'running') || builds.find(b => b.status === 'pending') || null;
             const wasRunning = !!this.activeBuild;
-            this.activeBuild = run ? { id: run.id, build_no: run.build_no, status: run.status, project_type: run.project_type, branch: run.branch, batch_id: run.batch_id, current_step: run.current_step || '' } : null;
+            this.activeBuild = run ? { id: run.id, build_no: run.build_no, status: run.status, project_type: run.project_type, branch: run.branch, batch_id: run.batch_id, fixed_ip: run.fixed_ip, current_step: run.current_step || '' } : null;
             // 进行中构建结束：刷新普通 list 接口，让「最近构建」状态及时更新
             if (wasRunning && !run) this.loadEnvs();
           } catch (e) { /* 忽略解析错误 */ }

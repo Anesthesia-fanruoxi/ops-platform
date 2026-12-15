@@ -52,6 +52,20 @@
 - 防重：Redis `build:notify:{build_no}`（7 天），重跑时清除；Webhook 异常只记日志。
 - 关键文件：`modules/cicd/services/feishu_notify.py`。
 
+## 固定 IP 出口（按次发版）
+
+- 场景：部分服务调用三方需要固定出口 IP；VPN 专用节点作为 K8s worker 加入集群后打标并打污点：
+  `kubectl label node <node> fixed-ip=true`、`kubectl taint node <node> dedicated=fixed-ip:NoSchedule`。
+- 每次发版弹窗新增开关「本次发版绑定固定IP出口」：**默认不勾选、不记忆**，仅写入本次构建记录（`cicd_builds.fixed_ip`）；
+  单仓部分构建只作用于本次勾选的服务，全量构建作用于全部服务；多仓批次整批共享，后端子构建全部继承；
+  重跑（rerun）沿用原构建标识；纯前端构建无 Deployment 自动忽略。
+- 自动部署（`auto_deploy.py`）在改镜像 tag 后、apply 前按标识处理本次目标的 Deployment YAML：
+  勾选时注入 `spec.template.spec.nodeSelector.fixed-ip="true"` 与
+  `tolerations[key=dedicated,value=fixed-ip,effect=NoSchedule]`；未勾选时移除这两项（解除上次绑定），
+  保留其他手动调度字段；未变化时不写回，远程 YAML 与本地副本同步。
+- 关键文件：`modules/cicd/services/fixed_ip.py`（YAML 注入/移除逻辑，含注释标记块与结构化合并兜底）、
+  `modules/cicd/services/auto_deploy.py`、构建触发接口/多仓接口与各构建弹窗。
+
 ## Redis 关联
 
 - Agent 心跳缓存 `agent:{id}:hb`（TTL 60s，DB 指标 30s 节流落库）。

@@ -628,6 +628,10 @@ const CicdConfigPage = {
           <el-option v-for="m in mavenSettings" :key="m.id" :label="m.name" :value="m.id" />
         </el-select>
       </el-form-item>
+      <el-form-item v-if="multiBuildHasBackend" label="固定IP">
+        <el-switch v-model="multiBuildFixedIp" size="small" />
+        <span style="color:#909399;font-size:12px;margin-left:8px">本次发版绑定固定IP出口（默认不绑定，仅本次生效）</span>
+      </el-form-item>
     </el-form>
     <div v-if="multiBuildItems.length > 1" style="font-size:12px;color:#409eff;line-height:1.7">
       已选 [[ multiBuildItems.length ]] 个仓库，统一使用第一个仓库「[[ multiBuildFirstRepo ]]」的分支；修改分支会应用到全部选中仓库。
@@ -667,6 +671,7 @@ const CicdConfigPage = {
       multiSvcVisible: false, multiSvcIndex: -1, multiSvcRepo: '', multiSvcText: '',
       multiBuildVisible: false, multiBuildItem: null, multiBuildItems: [], multiBuildRepo: '', multiBuildFirstRepo: '', multiBuildEnvs: [],
       multiBuildEnv: '', multiBuildBranches: [], multiBuildBranch: 'master', multiBuilding: false,
+      multiBuildFixedIp: false,  // 本次发版绑定固定IP出口（每次打开默认不绑定）
       multiBuildSettings: null, multiSelection: [], multiBuildPrereqHint: '', multiBuildHasBackend: false,
       multiImportVisible: false, multiImportMode: 'json', multiImportText: '', multiImportCredential: null,
       multiImportDockerfile8: null, multiImportDockerfile17: null,
@@ -1334,6 +1339,7 @@ const CicdConfigPage = {
         : '';
       this.multiBuildEnv = '';
       this.multiBuildBranch = 'master';
+      this.multiBuildFixedIp = false;
       this.multiBuildSettings = this.multiBuildHasBackend ? (this.multiForm.maven_settings_id || null) : null;
       this.multiBuildEnvs = [];
       this.multiBuildBranches = [];
@@ -1363,6 +1369,7 @@ const CicdConfigPage = {
           item_ids: items.map(r => r.id),
           branch: this.multiBuildBranch,
           maven_settings_id: this.multiBuildSettings || null,
+          fixed_ip: this.multiBuildFixedIp,
         }, res => {
           this.multiBuilding = false;
           if (res.code === 200) {
@@ -1376,6 +1383,7 @@ const CicdConfigPage = {
         environment_id: this.multiBuildEnv,
         branch: this.multiBuildBranch,
         maven_settings_id: this.multiBuildSettings || null,
+        fixed_ip: this.multiBuildFixedIp,
       }, res => {
         this.multiBuilding = false;
         if (res.code === 200) {

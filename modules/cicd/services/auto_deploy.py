@@ -15,6 +15,8 @@ from datetime import datetime
 
 from flask import current_app
 
+from modules.cicd.services.fixed_ip import apply_fixed_ip_to_deployment_yaml
+
 logger = logging.getLogger(__name__)
 
 # 部署日志目录（与构建日志同目录，{build_no}.deploy.log）
@@ -98,6 +100,7 @@ def auto_deploy_build(build):
 
     env_full = f'{project_name}-{env_name}'
     new_tag = build.image_tag or ''
+    fixed_ip = bool(getattr(build, 'fixed_ip', False))
     snapshot = build.get_steps_snapshot()
 
     # 多仓构建：只 apply 本次仓库产出的服务；不能对整目录 apply，避免覆盖同环境其他仓库的服务
@@ -153,7 +156,8 @@ def auto_deploy_build(build):
             # 前端无「部署」步骤（发布到 Web 目录即完成），卡片按发布结果展示
             notify(None if build.project_type == 'frontend' else 'success')
 
-    log('INFO', f'开始自动部署：环境={env_full} tag={new_tag} 范围={"全部" if is_full else "部分"} 服务={target}')
+    log('INFO', f'开始自动部署：环境={env_full} tag={new_tag} 范围={"全部" if is_full else "部分"} 服务={target} '
+                f'固定IP出口={"是" if fixed_ip else "否"}')
 
     if build.project_type == 'frontend':
         # 前端无 Deployment：dist 已由 Agent 发布到 Web 目录，这里只补发版通知
@@ -240,7 +244,8 @@ def auto_deploy_build(build):
                 log('ERROR', f'修改 tag 失败: {file_name} - {r["stderr"]}')
                 continue
             log('OK', f'已修改 tag: {file_name} -> {env_full}/{svc}:{new_tag}')
-            _sync_local_yaml_tag(env_full, svc, new_tag, log, file_name)
+            _apply_fixed_ip_to_remote_yaml(k8s, yaml_path, fixed_ip, file_name, log)
+            _sync_local_yaml_tag(env_full, svc, new_tag, log, file_name, fixed_ip=fixed_ip)
             applied_files.append((svc, yaml_path, file_name))
 
         if not applied_files:
@@ -273,8 +278,39 @@ def auto_deploy_build(build):
     finish()
 
 
-def _sync_local_yaml_tag(env_full, svc, new_tag, log, file_name=None):
-    """同步修改本地 YAML 文件的镜像 tag（{output_dir}/{env_full}/deployment/{file_name}），
+def _apply_fixed_ip_to_remote_yaml(k8s, yaml_path, enabled, file_name, log):
+    """按本次发版标识在远程 Deployment YAML 中写入/移除平台管理的固定 IP 调度块。
+
+    只改平台管理的 fixed-ip selector 与 dedicated=fixed-ip toleration：
+    - enabled=True：注入（幂等，已有则不重复）
+    - enabled=False：移除（含上一次发版注入的块；YAML 未变化时不写回）
+    """
+    try:
+        old_content = k8s.read_remote_file(yaml_path)
+    except Exception as e:
+        log('ERROR', f'读取部署文件失败（固定IP调度）: {file_name} - {e}')
+        return False
+    try:
+        new_content = apply_fixed_ip_to_deployment_yaml(old_content, enabled)
+    except Exception as e:
+        log('ERROR', f'处理固定IP调度失败: {file_name} - {e}')
+        return False
+    if new_content == old_content:
+        return True
+    try:
+        k8s.write_remote_file(yaml_path, new_content)
+    except Exception as e:
+        log('ERROR', f'写入固定IP调度失败: {file_name} - {e}')
+        return False
+    if enabled:
+        log('OK', f'已注入固定IP调度（fixed-ip=true）: {file_name}')
+    else:
+        log('OK', f'已移除固定IP调度（本次未绑定）: {file_name}')
+    return True
+
+
+def _sync_local_yaml_tag(env_full, svc, new_tag, log, file_name=None, fixed_ip=False):
+    """同步修改本地 YAML 的镜像 tag 与固定 IP 调度（{output_dir}/{env_full}/deployment/{file_name}），
     保持本地与服务端一致，便于读取本地 YAML 了解项目信息（无需每次 SSH）。
     best-effort：失败仅 WARN，不影响远程部署流程。"""
     from modules.deploy.api.shared import get_output_dir
@@ -285,14 +321,20 @@ def _sync_local_yaml_tag(env_full, svc, new_tag, log, file_name=None):
     try:
         with open(local_path, 'r', encoding='utf-8', errors='replace') as f:
             content = f.read()
+        original = content
         pattern = re.escape(f'{env_full}/{svc}') + r':[^\s]*'
         new_content, n = re.subn(pattern, f'{env_full}/{svc}:{new_tag}', content)
         if n == 0:
-            log('WARN', f'本地 {svc}.yaml 未找到镜像 tag 行，跳过同步: {local_path}')
-            return
-        with open(local_path, 'w', encoding='utf-8') as f:
-            f.write(new_content)
-        log('INFO', f'已同步本地 tag: {svc}.yaml -> {env_full}/{svc}:{new_tag}')
+            log('WARN', f'本地 {svc}.yaml 未找到镜像 tag 行，继续同步固定IP调度: {local_path}')
+        try:
+            new_content = apply_fixed_ip_to_deployment_yaml(new_content, fixed_ip)
+        except Exception as e:
+            log('WARN', f'本地 {svc}.yaml 固定IP调度同步失败: {e}')
+        if new_content != original:
+            with open(local_path, 'w', encoding='utf-8') as f:
+                f.write(new_content)
+        if n > 0:
+            log('INFO', f'已同步本地 tag: {svc}.yaml -> {env_full}/{svc}:{new_tag}')
     except OSError as e:
         log('WARN', f'同步本地 {svc}.yaml 失败: {e}')
 

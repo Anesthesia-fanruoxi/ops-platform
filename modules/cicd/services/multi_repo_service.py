@@ -237,7 +237,7 @@ def list_item_branches(item_id):
     return list_git_branches(item.git_url, item.git_credential_id)
 
 
-def trigger_item_build(item_id, environment_id, branch, triggered_by, maven_settings_id=None, dispatch=True, service_names=None, batch_id=None):
+def trigger_item_build(item_id, environment_id, branch, triggered_by, maven_settings_id=None, dispatch=True, service_names=None, batch_id=None, fixed_ip=False):
     """多仓库构建入口：单仓流程模板不经过这里。返回 (build, error)"""
     item = CicdMultiItem.query.get(item_id)
     if not item:
@@ -365,6 +365,7 @@ def trigger_item_build(item_id, environment_id, branch, triggered_by, maven_sett
         image_tag=image_tag,
         batch_id=batch_id,
         status='pending',
+        fixed_ip=bool(fixed_ip),
         log_file=os.path.join(BUILD_LOG_DIR, f'{build_no}.log'),
         triggered_by=triggered_by,
     )
@@ -377,13 +378,15 @@ def trigger_item_build(item_id, environment_id, branch, triggered_by, maven_sett
         dispatch_pending()
     return build, None
 
-def trigger_items_build(template_id, item_ids, environment_id, branch, triggered_by, maven_settings_id=None, service_names=None):
+def trigger_items_build(template_id, item_ids, environment_id, branch, triggered_by, maven_settings_id=None, service_names=None, fixed_ip=False):
     """批量构建多个仓库：分支使用第一个选中仓库的分支（调用方已按此规则传入）。
 
     多仓发版规则：
     - 一次选多个仓库：只允许一个 branch，所有仓库共用；
     - 一次选一个仓库：前端可选择该仓库自己的 branch。
+    fixed_ip: 本次发版固定IP出口标识，批次内后端子构建共享（默认 False）。
     """
+    fixed_ip = bool(fixed_ip)
     from modules.deploy.models import Environment
     tpl = CicdMultiTemplate.query.get(template_id)
     if not tpl:
@@ -502,6 +505,7 @@ def trigger_items_build(template_id, item_ids, environment_id, branch, triggered
             dispatch=False,
             service_names=item_services_filter,
             batch_id=batch.id,
+            fixed_ip=fixed_ip,
         )
         if err:
             # 已创建的兄弟任务不能留在 pending 里继续执行
@@ -610,6 +614,7 @@ def batch_detail(batch):
             'service_count': len(svc_names),
             'branch': b.branch,
             'status': b.status,
+            'fixed_ip': bool(getattr(b, 'fixed_ip', False)),
             'progress': progress,
             'current_step': current_step,
             'agent_name': b.agent.name if b.agent else '',

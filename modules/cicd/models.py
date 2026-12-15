@@ -269,6 +269,7 @@ class Build(db.Model):
     image_digest = db.Column(db.String(200), default='')
     status = db.Column(db.String(20), default='pending')  # pending|running|success|failed|cancelled
     cancel_requested = db.Column(db.Boolean, default=False)  # 取消意图标记
+    fixed_ip = db.Column(db.Boolean, default=False)  # 本次发版是否绑定固定出口IP（默认不绑定）
     log_file = db.Column(db.String(300), default='')
     triggered_by = db.Column(db.String(80), default='')  # 执行人
     error_msg = db.Column(db.Text, default='')
@@ -310,6 +311,7 @@ class Build(db.Model):
             'image_tag': self.image_tag,
             'image_digest': self.image_digest,
             'status': self.status,
+            'fixed_ip': bool(self.fixed_ip),
             'triggered_by': self.triggered_by,
             'error_msg': self.error_msg,
             'started_at': self.started_at.strftime('%Y-%m-%d %H:%M:%S') if self.started_at else None,

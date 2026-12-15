@@ -309,6 +309,11 @@ const ManagePage = {
           <div v-else style="color:#909399;font-size:12px;padding:60px 0;text-align:center">
             前端构建固定 dist 产物，无服务范围选择
           </div>
+          <div v-if="buildType === 'backend'" style="display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:10px;border-top:1px dashed #ebeef5">
+            <el-switch v-model="buildFixedIp" size="small" />
+            <span style="color:#606266;font-size:13px">本次发版绑定固定IP出口</span>
+            <span style="color:#909399;font-size:11.5px">默认不绑定，仅本次生效</span>
+          </div>
         </div>
       </div>
       <template #footer>
@@ -323,6 +328,7 @@ const ManagePage = {
         <div style="display:flex;align-items:center;gap:12px;width:100%">
           <span style="font-weight:600;font-size:15px">[[ bpBuild?.build_no || '' ]]</span>
           <el-tag :type="bpStatusType(bpBuild?.status)" size="small">[[ bpStatusText(bpBuild?.status) ]]</el-tag>
+          <el-tag v-if="bpBuild && bpBuild.fixed_ip" type="warning" size="small" effect="plain">固定IP出口</el-tag>
           <span style="flex:1"></span>
           <el-button v-if="bpBuild && bpDeployWaiting" type="warning" size="small" plain @click="openSelectDirsDialog">配置服务目录</el-button>
           <el-button v-if="bpBuild && ['running', 'pending'].includes(bpBuild.status)"
@@ -607,6 +613,7 @@ const ManagePage = {
       serviceOptions: [],
       servicesLoaded: false,
       buildTriggering: false,
+      buildFixedIp: false,  // 本次发版绑定固定IP出口（每次打开默认不绑定，不写入偏好记忆）
       multiBuildMode: false,
       multiTemplateId: null,
       multiServiceItemMap: {},
@@ -1214,6 +1221,7 @@ const ManagePage = {
       this.servicesLoaded = false;
       this.multiBuildMode = false;
       this.multiTemplateId = null;
+      this.buildFixedIp = false;
       this.multiServiceItemMap = {};
       this.multiBranchReady = false;
       this.multiBranchItemId = null;
@@ -1439,6 +1447,7 @@ const ManagePage = {
           item_ids: itemIds,
           branch: this.buildBranch.trim(),
           maven_settings_id: null,
+          fixed_ip: this.buildFixedIp,
         };
         if (this.buildType !== 'frontend') payload.services = selected;
         ajax('POST', '/api/cicd/multi-templates/' + this.multiTemplateId + '/build-batch', payload, (res) => {
@@ -1475,7 +1484,8 @@ const ManagePage = {
         environment_id: env.id,
         branch: this.buildBranch.trim(),
         services: services,
-        project_type: this.buildType
+        project_type: this.buildType,
+        fixed_ip: this.buildFixedIp
       }, (res) => {
         this.buildTriggering = false;
         if (res.code === 200) {

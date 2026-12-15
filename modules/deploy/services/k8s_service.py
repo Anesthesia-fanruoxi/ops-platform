@@ -179,6 +179,45 @@ class K8sService:
             else:
                 sftp.put(local_item, remote_item)
 
+    def read_remote_file(self, remote_path):
+        """读取远程文本文件（UTF-8）；复用已 connect 的 SSH 连接，否则临时建连"""
+        reused = self._ssh is not None
+        ssh = self._ssh if reused else self._get_ssh_client()
+        sftp = None
+        try:
+            sftp = ssh.open_sftp()
+            with sftp.open(remote_path, 'rb') as fp:
+                data = fp.read()
+            return data.decode('utf-8') if isinstance(data, bytes) else str(data)
+        finally:
+            if sftp is not None:
+                try:
+                    sftp.close()
+                except Exception:
+                    pass
+            if not reused:
+                ssh.close()
+
+    def write_remote_file(self, remote_path, content):
+        """覆盖写入远程文本文件（UTF-8）；复用已 connect 的 SSH 连接，否则临时建连"""
+        reused = self._ssh is not None
+        ssh = self._ssh if reused else self._get_ssh_client()
+        sftp = None
+        try:
+            sftp = ssh.open_sftp()
+            data = content.encode('utf-8') if isinstance(content, str) else content
+            with sftp.open(remote_path, 'wb') as fp:
+                fp.write(data)
+            return True
+        finally:
+            if sftp is not None:
+                try:
+                    sftp.close()
+                except Exception:
+                    pass
+            if not reused:
+                ssh.close()
+
     def move_directory(self, source_path, dest_path):
         """远程移动目录（用于回收/恢复）"""
         ssh = self._get_ssh_client()
