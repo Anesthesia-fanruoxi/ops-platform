@@ -76,8 +76,11 @@
 
 | DDL 动词 | 处理 |
 |---|---|
-| CREATE / ALTER / RENAME | 转发原始 SQL 到其他勾选源（排除变更源与忽略同步源） |
-| DROP / TRUNCATE | 不执行，仅记 `skipped` 日志提示 |
+| CREATE / ALTER / RENAME | 转发原始 SQL 到其他勾选源（排除变更源自身） |
+| DROP / TRUNCATE | 默认同样转发；目标源勾选「忽略同步删除」时对该源记 `skipped`，不执行 |
+
+「忽略同步删除」作用于接收侧：勾选后其他源的 `DROP / TRUNCATE` 不会同步到该源
+（常见于需要保护、不允许被删的库）；`CREATE / ALTER` 照常接收，该源自身的变更也照常分发。
 
 ### 配置生效
 

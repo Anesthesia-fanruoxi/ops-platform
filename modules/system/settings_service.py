@@ -13,6 +13,20 @@ def get_setting(key, default=''):
     return row.value if row else default
 
 
+def get_settings(keys, defaults=None):
+    """批量读取设置（单条 SQL，避免逐键往返）
+
+    keys: 键名列表；defaults: {key: 默认值}，缺失项用它兜底（再缺省为空串）。
+    """
+    keys = list(keys)
+    if not keys:
+        return {}
+    defaults = defaults or {}
+    rows = Setting.query.filter(Setting.key.in_(keys)).all()
+    found = {r.key: r.value for r in rows}
+    return {k: found.get(k, defaults.get(k, '')) for k in keys}
+
+
 def get_setting_int(key, default=0):
     """读取整数型设置；缺省/非法返回 default"""
     raw = get_setting(key, '')

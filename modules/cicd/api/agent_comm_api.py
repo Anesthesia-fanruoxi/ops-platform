@@ -182,8 +182,8 @@ def agent_build_result(build_id):
         return _agent_error('报文解密失败', 400)
     status = data.get('status', '')
 
-    if status not in ('success', 'failed'):
-        return _agent_error('status 必须为 success/failed')
+    if status not in ('success', 'failed', 'cancelled'):
+        return _agent_error('status 必须为 success/failed/cancelled')
 
     build = build_service.complete_build(
         build_id,
@@ -203,6 +203,11 @@ def agent_build_result(build_id):
         from modules.cicd.services.feishu_notify import trigger_release_notify
         trigger_release_notify(build.id, deploy_status='skipped',
                                deploy_error=build.error_msg or '构建失败')
+    elif build.status == 'cancelled':
+        # 手动取消推送「已取消」通知（卡片灰色标题，不标为发版失败）
+        from modules.cicd.services.feishu_notify import trigger_release_notify
+        trigger_release_notify(build.id, deploy_status='skipped',
+                               deploy_error=build.error_msg or '构建已取消')
 
     return encrypt_response({'ok': True})
 

@@ -18,7 +18,7 @@ from modules.database.ddl_sync import ddl_sync_manager
 from modules.database.service import (
     TARGET_COLLATION, TARGET_CHARSET, MAX_ROWS_THRESHOLD, SYSTEM_DATABASES,
     discover_mysql_instances, discover_custom_instances,
-    get_connection, get_instance_by_id,
+    get_connection, get_instance_by_id, instance_name_map, invalidate_instance_cache,
     column_needs_fix, annotate_table, fetch_column_issues,
 )
 from modules.database.tasks import (
@@ -95,6 +95,7 @@ def create_datasource():
     )
     db.session.add(source)
     db.session.commit()
+    invalidate_instance_cache()
     return success_response(source.to_dict(), '数据源创建成功')
 
 
@@ -124,6 +125,7 @@ def update_datasource(source_id):
         source.description = (data['description'] or '').strip()
 
     db.session.commit()
+    invalidate_instance_cache()
     return success_response(source.to_dict(), '数据源更新成功')
 
 
@@ -135,6 +137,7 @@ def delete_datasource(source_id):
         return error_response('数据源不存在', 404)
     db.session.delete(source)
     db.session.commit()
+    invalidate_instance_cache()
     return success_response(None, '数据源已删除')
 
 
@@ -915,16 +918,11 @@ def ddl_sync_logs():
     if task_id:
         q = q.filter_by(task_id=task_id)
     logs = q.order_by(DdlSyncLog.created_at.desc(), DdlSyncLog.id.desc()).limit(limit).all()
-    # 附带实例名映射，前端直接展示
-    names = {}
-    for l in logs:
-        for iid in (l.source_id, l.target_id):
-            if iid and iid not in names:
-                inst = get_instance_by_id(iid)
-                names[iid] = inst['name'] if inst else iid
+    # 一次构建 id→名称映射（实例发现走缓存），避免每条日志都做一次全量实例发现
+    names = instance_name_map()
     data = [dict(l.to_dict(),
-                 source_name=names.get(l.source_id, l.source_id),
-                 target_name=names.get(l.target_id, '') if l.target_id else '')
+                 source_name=names.get(str(l.source_id), l.source_id or ''),
+                 target_name=names.get(str(l.target_id), '') if l.target_id else '')
             for l in logs]
     return success_response(data)
 
@@ -936,9 +934,8 @@ def ddl_sync_log_stream(task_id):
     app = current_app._get_current_object()
     HISTORY_LIMIT = 100
 
-    def _payload(l):
-        inst = get_instance_by_id(l.source_id)
-        return dict(l.to_dict(), source_name=inst['name'] if inst else l.source_id)
+    def _payload(row, names):
+        return dict(row, source_name=names.get(str(row.get('source_id') or ''), row.get('source_id') or ''))
 
     def generate():
         last_id = 0
@@ -947,11 +944,13 @@ def ddl_sync_log_stream(task_id):
             with app.app_context():
                 logs = DdlSyncLog.query.filter_by(task_id=task_id) \
                     .order_by(DdlSyncLog.id.desc()).limit(HISTORY_LIMIT).all()
-                logs = list(reversed(logs))
-                payloads = [_payload(l) for l in logs]
-                last_id = logs[-1].id if logs else 0
-            for p in payloads:
-                yield f'data: {json.dumps(p, ensure_ascii=False)}\n\n'
+                last_id = logs[0].id if logs else 0
+                # 先在上下文内转成纯 dict（避免逐条跨上下文访问 ORM 属性）
+                rows = [l.to_dict() for l in reversed(logs)]
+                names = instance_name_map()
+            # 逐条 yield：首条立即到达，不必等全部 payload 组装完
+            for row in rows:
+                yield f'data: {json.dumps(_payload(row, names), ensure_ascii=False)}\n\n'
 
             idle_sec = 0
             while True:
@@ -961,9 +960,12 @@ def ddl_sync_log_stream(task_id):
                     new_logs = DdlSyncLog.query.filter(
                         DdlSyncLog.task_id == task_id, DdlSyncLog.id > last_id,
                     ).order_by(DdlSyncLog.id.asc()).limit(200).all()
-                    payloads = [_payload(l) for l in new_logs]
                     if new_logs:
                         last_id = new_logs[-1].id
+                        names = instance_name_map()  # 缓存命中，几乎零成本
+                        payloads = [_payload(l.to_dict(), names) for l in new_logs]
+                    else:
+                        payloads = []
                 if payloads:
                     idle_sec = 0
                     for p in payloads:
@@ -974,7 +976,12 @@ def ddl_sync_log_stream(task_id):
                         yield ': ping\n\n'  # 心跳保活
         except GeneratorExit:
             return
-        except Exception:
+        except Exception as e:
+            # 不再静默吞异常：否则前端只看到"连接已断开"，后端无任何痕迹
+            try:
+                app.logger.warning(f'[DDL同步] 日志流 task={task_id} 中断: {e}', exc_info=True)
+            except Exception:
+                pass
             return
 
     return Response(generate(), mimetype='text/event-stream',

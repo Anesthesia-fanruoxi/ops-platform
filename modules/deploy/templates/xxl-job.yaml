@@ -20,12 +20,12 @@ spec:
         - name: ${image_pull_secret}
       initContainers:
         - name: waiting-mysql
-          image: ${hub_server}/middleware/busybox:latest
+          image: ${hub_server}/middleware/busybox:1.38.0
           imagePullPolicy: IfNotPresent
           command:
             - sh
             - -c
-            - until nslookup mysql.${project_name}-${env_name}-middleware.svc.cluster.local; do echo waiting for mysql; sleep 5; done;
+            - until nc -z -w 2 mysql 3306; do echo waiting for mysql; sleep 5; done;
       containers:
         - name: xxljob
           image: ${hub_server}/middleware/risk-xxljob:2.1

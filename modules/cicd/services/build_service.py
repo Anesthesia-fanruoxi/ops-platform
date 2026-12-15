@@ -366,6 +366,10 @@ def complete_build(build_id, status, image_digest='', error=''):
         logger.warning('[build] 构建#%s 已取消，拒绝 Agent 回调覆盖 (status=%s)', build_id, status)
         return build
 
+    # 兼容旧版 Agent：手动取消后旧 Agent 仍以 failed + "构建已取消" 上报，按取消终态落库
+    if status == 'failed' and build.cancel_requested and '构建已取消' in (error or ''):
+        status = 'cancelled'
+
     build.status = status
     build.image_digest = image_digest or ''
     build.error_msg = error or ''
@@ -386,9 +390,11 @@ def complete_build(build_id, status, image_digest='', error=''):
     # 补齐未回调步骤为 skipped（Agent 跳过产物收集等无回调，避免 UI 永久 pending）
     fill_skipped_steps(build.build_no)
 
-    # 构建失败：部署不会执行，明确标记部署步骤（构建成功时保持 pending，由 auto_deploy 推进）
+    # 构建失败/取消：部署不会执行，明确标记部署步骤（构建成功时保持 pending，由 auto_deploy 推进）
     if status == 'failed':
         update_deploy_step(build.build_no, 'skipped', '构建未成功，未执行部署')
+    elif status == 'cancelled':
+        update_deploy_step(build.build_no, 'skipped', '构建已取消，未执行部署')
 
     # 清除领取标记（终态由 status 兜底）
     from core.redis_client import cache_delete

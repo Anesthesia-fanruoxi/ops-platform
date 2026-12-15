@@ -85,7 +85,7 @@ spec:
               topologyKey: "kubernetes.io/hostname"
       initContainers:
         - name: waiting-mysql
-          image: ${hub_server}/middleware/busybox:latest
+          image: ${hub_server}/middleware/busybox:1.38.0
           command: [ 'sh', '-c', 'until nslookup mysql-nacos.${project_name}-${env_name}-middleware.svc.cluster.local; do echo waiting for mysql; sleep 5; done;' ]
         - name: peer-finder-plugin-install
           image: ${hub_server}/middleware/nacos-peer-finder-plugin:1.1

@@ -1,0 +1,157 @@
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hbase-data
+  namespace: ${project_name}-${env_name}-middleware
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: statefu-nfs
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hbase-start
+  namespace: ${project_name}-${env_name}-middleware
+data:
+  start.sh: |
+    #!/bin/bash
+    set -e
+    sed -i "s/__POD_IP__/${POD_IP}/g" /opt/hbase-2.4.13/conf/hbase-site.xml
+    /opt/hbase-2.4.13/bin/start-hbase.sh
+    exec tail -f /dev/null
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hbase
+  namespace: ${project_name}-${env_name}-middleware
+  labels:
+    app: hbase
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: hbase
+  template:
+    metadata:
+      labels:
+        app: hbase
+    spec:
+      imagePullSecrets:
+        - name: ${image_pull_secret}
+      initContainers:
+        - name: wait-for-zookeeper
+          image: ${hub_server}/middleware/busybox:1.38.0
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "until nc -z -w 2 zookeeper 2181; do echo waiting for zookeeper; sleep 3; done"]
+      containers:
+        - name: hbase
+          image: ${hub_server}/middleware/hbase-base:2.4.13.2
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/bash
+            - /entrypoint.sh
+          args:
+            - /bin/bash
+            - /opt/hbase-start/start.sh
+          env:
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: HBASE_MANAGES_ZK
+              value: "false"
+            - name: HBASE_HEAPSIZE
+              value: "2048"
+            - name: HBASE_CONF_hbase_cluster_distributed
+              value: "false"
+            - name: HBASE_CONF_hbase_rootdir
+              value: file:///hbase-data
+            - name: HBASE_CONF_hbase_tmp_dir
+              value: /hbase-data/tmp
+            - name: HBASE_CONF_hbase_unsafe_stream_capability_enforce
+              value: "false"
+            - name: HBASE_CONF_hbase_zookeeper_quorum
+              value: zookeeper.${project_name}-${env_name}-middleware.svc.cluster.local
+            - name: HBASE_CONF_hbase_zookeeper_znode_parent
+              value: /hbase
+            - name: HBASE_CONF_hbase_master_hostname
+              value: __POD_IP__
+            - name: HBASE_CONF_hbase_regionserver_hostname
+              value: __POD_IP__
+            - name: HBASE_CONF_hbase_master_port
+              value: "16000"
+            - name: HBASE_CONF_hbase_regionserver_port
+              value: "16020"
+          ports:
+            - name: master
+              containerPort: 16000
+            - name: regionserver
+              containerPort: 16020
+            - name: master-ui
+              containerPort: 16010
+            - name: rs-ui
+              containerPort: 16030
+          resources:
+            requests:
+              cpu: 200m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 4Gi
+          readinessProbe:
+            tcpSocket:
+              port: 16020
+            initialDelaySeconds: 45
+            periodSeconds: 10
+            failureThreshold: 30
+          livenessProbe:
+            tcpSocket:
+              port: 16000
+            initialDelaySeconds: 90
+            periodSeconds: 20
+            failureThreshold: 6
+          volumeMounts:
+            - name: data
+              mountPath: /hbase-data
+            - name: start
+              mountPath: /opt/hbase-start
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: hbase-data
+        - name: start
+          configMap:
+            name: hbase-start
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hbase
+  namespace: ${project_name}-${env_name}-middleware
+  labels:
+    app: hbase
+spec:
+  type: ClusterIP
+  selector:
+    app: hbase
+  ports:
+    - name: master
+      port: 16000
+      targetPort: 16000
+    - name: regionserver
+      port: 16020
+      targetPort: 16020
+    - name: master-ui
+      port: 16010
+      targetPort: 16010
+    - name: rs-ui
+      port: 16030
+      targetPort: 16030

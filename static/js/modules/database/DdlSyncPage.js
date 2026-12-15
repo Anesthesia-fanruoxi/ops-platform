@@ -1,7 +1,7 @@
 // ============================================================
 // DDL自动同步页面
 // - 任务配置：选项目 → 勾选数据源（无主从，任一源变更分发到其他勾选源）→ 统一库名
-// - 忽略同步：勾选后该源只发不收（自身变更仍分发，但不执行他源变更）
+// - 忽略同步删除：勾选后，其他源发出的 DROP/TRUNCATE 不会同步到该源（CREATE/ALTER 照常接收）
 // - 任务随时可改，保存后监听线程自动增量对齐
 // ============================================================
 const { nextTick } = Vue;
@@ -18,7 +18,8 @@ const DdlSyncPage = {
   <el-alert type="warning" :closable="false" style="margin-bottom:16px;">
     <template #title>
       前置要求：各数据源 MySQL 需开启 binlog，平台连接账号需具备 REPLICATION SLAVE / REPLICATION CLIENT 权限。
-      任务创建后以当前 binlog 位点为基线，仅同步此后的新 DDL（全部库，系统库自动跳过）；DROP / TRUNCATE 不跟随执行，仅记录日志。
+      任务创建后以当前 binlog 位点为基线，仅同步此后的新 DDL（全部库，系统库自动跳过）；
+      DROP / TRUNCATE 默认同步，勾选「忽略同步删除」的数据源不接收其他源的删除。
     </template>
   </el-alert>
 
@@ -83,10 +84,10 @@ const DdlSyncPage = {
               <b>[[ inst.name ]]</b>
               <span style="color:#999;margin-left:6px;">[[ inst.host ]][[ inst.port ? ':' + inst.port : '' ]]</span>
             </el-checkbox>
-            <el-checkbox v-model="inst.ignore" :disabled="!inst.checked">忽略同步（只发不收）</el-checkbox>
+            <el-checkbox v-model="inst.ignore" :disabled="!inst.checked">忽略同步删除</el-checkbox>
           </div>
           <div v-if="instances.length" style="color:#999;font-size:12px;margin-top:6px;">
-            勾选参与同步（至少2个）；「忽略同步」的源不执行其他源的变更，但自身变更仍会分发给其他源
+            勾选参与同步（至少2个）；勾选「忽略同步删除」后，其他源执行的所有删除 DDL 不会被同步到该源
           </div>
         </div>
       </el-form-item>
@@ -108,7 +109,7 @@ const DdlSyncPage = {
     </div>
     <div ref="logBox" class="ddl-log-terminal">
       <div v-if="!logs.length" style="color:#666;">暂无同步日志；在任一勾选数据源执行 DDL 后，变更将实时出现在这里。</div>
-      <div v-for="(log, idx) in logs" :key="idx" class="ddl-log-item">
+      <div v-for="log in logs" :key="log.id" class="ddl-log-item">
         <div class="ddl-log-head">
           <span class="lg-time">[[ log.created_at ]]</span>
           <span class="lg-src">[[ log.source_name ]]</span>
@@ -117,7 +118,7 @@ const DdlSyncPage = {
         </div>
         <div class="ddl-log-sql">
           <button class="sql-copy-btn" title="复制 SQL" @click="copySql(log.sql_text)">复制</button>
-          <pre><code class="hljs language-sql" v-html="highlightSql(log.sql_text)"></code></pre>
+          <pre><code class="hljs language-sql" v-html="log._html"></code></pre>
         </div>
         <template v-if="log.targets && log.targets.length">
           <div v-for="t in log.targets" :key="t.id" class="ddl-log-tgt"
@@ -138,6 +139,7 @@ const DdlSyncPage = {
       loading: false,
       tasks: [],
       instanceNameMap: {},
+      _allInstances: [],
       projects: [],
       instances: [],
       instancesLoading: false,
@@ -150,6 +152,7 @@ const DdlSyncPage = {
       currentTaskName: '',
       logStream: null,
       streamConnected: false,
+      _scrollTimer: null,
     };
   },
 
@@ -190,12 +193,14 @@ const DdlSyncPage = {
       });
     },
 
-    // 全量数据源名称映射（列表展示用）
+    // 全量数据源名称映射（列表展示用）；顺带缓存全量实例，供项目列表本地推导
     loadInstanceNames() {
       ajax('GET', '/api/database/ddl-sync/instances', null, (res) => {
         if (res.code === 200) {
+          const list = res.data || [];
+          this._allInstances = list;
           const map = {};
-          (res.data || []).forEach(i => { map[i.id] = i.name; });
+          list.forEach(i => { map[i.id] = i.name; });
           this.instanceNameMap = map;
         }
       });
@@ -219,6 +224,12 @@ const DdlSyncPage = {
     },
 
     loadProjects() {
+      // 优先用已加载的全量实例本地推导：页面打开时已请求过 /instances，
+      // 不必再发一次 /projects（两者后端都走同一份实例发现，纯重复计算）
+      if (this._allInstances.length) {
+        this.projects = [...new Set(this._allInstances.map(i => i.project).filter(Boolean))].sort();
+        return;
+      }
       ajax('GET', '/api/database/ddl-sync/projects', null, (res) => {
         if (res.code === 200) this.projects = res.data || [];
       });
@@ -228,15 +239,17 @@ const DdlSyncPage = {
       this.instances = [];
       if (!project) return;
       this.instancesLoading = true;
-      const srcSet = new Set(selectedIds || []);
-      const ignSet = new Set(ignoredIds || []);
+      // 接口返回的 id 是数字（env.id），任务里存的是字符串（JSON 数组），
+      // 必须统一成字符串再比对，否则 String/Number 严格相等永远 false → 编辑时勾选不回填
+      const srcSet = new Set((selectedIds || []).map(String));
+      const ignSet = new Set((ignoredIds || []).map(String));
       ajax('GET', `/api/database/ddl-sync/instances?project=${encodeURIComponent(project)}`, null, (res) => {
         this.instancesLoading = false;
         if (res.code === 200) {
           this.instances = (res.data || []).map(i => ({
             ...i,
-            checked: srcSet.has(i.id),
-            ignore: ignSet.has(i.id),
+            checked: srcSet.has(String(i.id)),
+            ignore: ignSet.has(String(i.id)),
           }));
         } else {
           ElementPlus.ElMessage.error(res.msg || '加载数据源失败');
@@ -313,13 +326,13 @@ const DdlSyncPage = {
       es.onopen = () => { this.streamConnected = true; };
       es.onmessage = (e) => {
         try {
-          this.logs.push(JSON.parse(e.data));
+          const item = JSON.parse(e.data);
+          // 高亮只算一次（存进 _html），避免列表每次重渲染都重复跑 hljs
+          item._html = this.highlightSql(item.sql_text);
+          this.logs.push(item);
           // 历史回放/长流防内存膨胀：仅保留最近 500 条
           if (this.logs.length > 500) this.logs.splice(0, this.logs.length - 500);
-          nextTick(() => {
-            const box = this.$refs.logBox;
-            if (box) box.scrollTop = box.scrollHeight;
-          });
+          this._scheduleScroll();
         } catch (err) { /* 忽略非法帧 */ }
       };
       es.onerror = () => {
@@ -329,7 +342,23 @@ const DdlSyncPage = {
       };
     },
 
+    // 滚动到底部：按 80ms 合并（历史回放 100 条时避免每帧都算 scrollHeight）
+    _scheduleScroll() {
+      if (this._scrollTimer) return;
+      this._scrollTimer = setTimeout(() => {
+        this._scrollTimer = null;
+        nextTick(() => {
+          const box = this.$refs.logBox;
+          if (box) box.scrollTop = box.scrollHeight;
+        });
+      }, 80);
+    },
+
     closeLogStream() {
+      if (this._scrollTimer) {
+        clearTimeout(this._scrollTimer);
+        this._scrollTimer = null;
+      }
       if (this.logStream) {
         this.logStream.close();
         this.logStream = null;

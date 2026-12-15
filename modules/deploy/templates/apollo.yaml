@@ -28,6 +28,11 @@ spec:
     spec:
       imagePullSecrets:
         - name: ${image_pull_secret}
+      initContainers:
+        - name: wait-for-mysql
+          image: ${hub_server}/middleware/busybox:1.38.0
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "until nc -z -w 2 mysql 3306; do echo waiting for mysql; sleep 3; done"]
       containers:
         - name: apollo-configservice
           image: ${hub_server}/middleware/apollo-configservice:2.5.2
@@ -109,6 +114,11 @@ spec:
     spec:
       imagePullSecrets:
         - name: ${image_pull_secret}
+      initContainers:
+        - name: wait-for-mysql
+          image: ${hub_server}/middleware/busybox:1.38.0
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "until nc -z -w 2 mysql 3306; do echo waiting for mysql; sleep 3; done"]
       containers:
         - name: apollo-adminservice
           image: ${hub_server}/middleware/apollo-adminservice:2.5.2
@@ -192,6 +202,11 @@ spec:
     spec:
       imagePullSecrets:
         - name: ${image_pull_secret}
+      initContainers:
+        - name: wait-for-mysql
+          image: ${hub_server}/middleware/busybox:1.38.0
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "until nc -z -w 2 mysql 3306; do echo waiting for mysql; sleep 3; done"]
       containers:
         - name: apollo-portal
           image: ${hub_server}/middleware/apollo-portal:2.5.2

@@ -25,26 +25,6 @@ spec:
       labels:
         app: ${app_name}
     spec:
-      initContainers:
-        - command:
-            - sh
-            - '-c'
-            - touch /data/$MY_POD_NAME
-          env:
-            - name: MY_POD_NAME
-              valueFrom:
-                fieldRef:
-                  apiVersion: v1
-                  fieldPath: metadata.name
-          image: 'hub.hzbxhd.com/middleware/busybox:latest'
-          imagePullPolicy: IfNotPresent
-          name: server-name
-          resources: {}
-          terminationMessagePath: /dev/termination-log
-          terminationMessagePolicy: File
-          volumeMounts:
-            - mountPath: /data/
-              name: ops
       containers:
         - env:
             - name: PROJECT
@@ -228,10 +208,6 @@ spec:
         - name: yiqianbao
           nfs:
             path: ${data_mount}/${project_name}/${env_name}/yiqianbao
-            server: ${nfs_server}
-        - name: ops
-          nfs:
-            path: ${data_mount}/ops/${project_name}-${env_name}
             server: ${nfs_server}
       dnsPolicy: ClusterFirst
       restartPolicy: Always

@@ -1607,7 +1607,7 @@ def _run_deploy_task(app, task_key, data):
                 # 按依赖顺序应用：数据库 → 注册/协调 → 配置 → 事务/调度/搜索 → 消息/缓存
                 middleware_order = [
                     'mysql-nfs.yaml', 'mysql.yaml', 'mysql-init.yaml', 'eureka.yaml', 'zookeeper.yaml',
-                    'apollo.yaml', 'seata.yaml', 'xxl-job.yaml', 'elasticsearch.yaml',
+                    'hbase.yaml', 'apollo.yaml', 'seata.yaml', 'xxl-job.yaml', 'elasticsearch.yaml',
                     'nacos.yaml', 'rabbitmq.yaml', 'redis.yaml',
                 ]
                 applied_mw = []

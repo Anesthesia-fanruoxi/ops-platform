@@ -46,7 +46,8 @@ class DdlSyncTask(db.Model):
     """DDL 自动同步任务：binlog 监听勾选的数据源，任一源 DDL 变更分发到其他源执行
 
     - sources：勾选的数据源 instance_id 列表（兼容自动发现数字 id 与 custom-{id}）
-    - ignored：勾选但标记「忽略同步」的子集（只发不收：不接收其他源变更，自身变更仍分发）
+    - ignored：标记「忽略同步删除」的子集（不接收其他源的 DROP/TRUNCATE；
+      CREATE/ALTER 照常接收，自身变更也照常分发）
     - positions：各源 binlog 位点 {'instance_id': {'file':..., 'pos':...} 或 {'gtid':...}}
     """
     __tablename__ = 'ddl_sync_tasks'

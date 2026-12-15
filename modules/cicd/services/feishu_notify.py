@@ -111,7 +111,7 @@ def _project_display_name(build):
 
 
 def build_card(build, deploy_status=None, deploy_error=''):
-    """组装飞书消息卡片（emoji 逐行样式）：标题=项目中文名 » 项目名-环境名 + 状态，绿=成功、红=失败；
+    """组装飞书消息卡片（emoji 逐行样式）：标题=项目中文名 » 项目名-环境名 + 状态，绿=成功、红=失败、灰=已取消；
     正文逐行展示任务名称 / 构建编号 / 分支 / 构建状态 / 构建用时 / 执行者 / 镜像版本，
     分隔线下为发版时间与固定署名。
     """
@@ -120,9 +120,15 @@ def build_card(build, deploy_status=None, deploy_error=''):
     # 标题后半段固定为 projects.name-environments.name（如 ysh-dev），与部署目录/镜像命名一致
     proj_code = (build.project.name if build.project else '') or env_name
     env_full = f'{proj_code}-{env_name}' if proj_code else env_name
-    # 构建失败或部署失败都算发版失败（红色），其余为成功（绿色）
-    ok = build.status == 'success' and deploy_status != 'failed'
-    status_text = '成功' if ok else '失败'
+    # 构建取消 → 已取消（灰色），不算发版失败；构建失败/部署失败 → 失败（红色）；其余成功（绿色）
+    if build.status == 'cancelled':
+        ok = False
+        status_text = '已取消'
+        header_template = 'grey'
+    else:
+        ok = build.status == 'success' and deploy_status != 'failed'
+        status_text = '成功' if ok else '失败'
+        header_template = 'green' if ok else 'red'
     title = f'📢 {project_name} » {env_full} {status_text}'
     finished = build.finished_at or datetime.now()
 
@@ -150,7 +156,7 @@ def build_card(build, deploy_status=None, deploy_error=''):
         'card': {
             'config': {'wide_screen_mode': True},
             'header': {
-                'template': 'green' if ok else 'red',
+                'template': header_template,
                 'title': {'tag': 'plain_text', 'content': title},
             },
             'elements': elements,

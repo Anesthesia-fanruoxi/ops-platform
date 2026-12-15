@@ -24,6 +24,7 @@ class YAMLGenerator:
         'nacos': 9,
         'kafka': 10,
         'mysql-nfs': 11,
+        'hbase': 12,
     }
 
     def __init__(self):
@@ -216,7 +217,7 @@ class YAMLGenerator:
 
     @staticmethod
     def _effective_middleware(middleware_list):
-        """Apollo/Seata/XXL 依赖 MySQL 库表；选中任一者时自动补 MySQL 与初始化 Job"""
+        """Apollo/Seata/XXL 依赖 MySQL 库表；HBase 依赖 ZooKeeper；选中时自动补齐"""
         def mw_name(m):
             if isinstance(m, dict):
                 return str(m.get('name') or m.get('type') or '').strip()
@@ -230,6 +231,8 @@ class YAMLGenerator:
                 names.insert(names.index('mysql') + 1, 'mysql-init')
         if 'seata' in names and 'eureka' not in names:
             names.append('eureka')
+        if 'hbase' in names and 'zookeeper' not in names:
+            names.insert(names.index('hbase'), 'zookeeper')
         return names
 
     def generate_all(self, project_config, services=None):

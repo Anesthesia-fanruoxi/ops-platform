@@ -10,6 +10,8 @@
 import json
 import os
 import re
+import threading
+import time
 
 import pymysql
 import pymysql.cursors
@@ -49,9 +51,13 @@ def _middleware_names(middleware_list):
     return names
 
 
-def _get_mysql_nodeport(project_name, env_name):
-    """从产物目录（yaml_output_dir 配置）的 mysql.yaml 中读取真实部署的 nodePort"""
-    output_dir = _get_setting('yaml_output_dir', '')
+def _get_mysql_nodeport(project_name, env_name, output_dir=None):
+    """从产物目录（yaml_output_dir 配置）的 mysql.yaml 中读取真实部署的 nodePort
+
+    output_dir 由调用方传入（一次读库、循环复用）；为 None 时回退为实时读取设置。
+    """
+    if output_dir is None:
+        output_dir = _get_setting('yaml_output_dir', '')
     # 相对路径基于应用根目录解析
     if not os.path.isabs(output_dir):
         output_dir = os.path.join(current_app.root_path, output_dir)
@@ -68,19 +74,65 @@ def _get_mysql_nodeport(project_name, env_name):
     return None
 
 
-def discover_mysql_instances():
-    """自动发现所有含 mysql 中间件的环境，返回连接信息列表"""
-    host = _get_setting('k8s_master_ip', '')
-    user = _get_setting('mysql_default_user', '')
-    password = _get_setting('mysql_default_pass', '')
+# ── 实例发现缓存 ──────────────────────────────────────────
+# 实例列表由 environments / collation_datasources 派生，属于低频变化的配置数据。
+# 日志页一次渲染要对 N 条日志解析实例名，若每条都全量发现（查 environments + 逐个读
+# mysql.yaml），就是 N × ~55ms 的串行开销（100 条日志 ≈ 5.5s，前端表现为"打开很慢"）。
+# 这里加进程内短 TTL 缓存；配置变更时由 invalidate_instance_cache() 主动失效。
+INSTANCE_CACHE_TTL = 5.0
+_inst_cache_lock = threading.Lock()
+_auto_inst_cache = (0.0, None)     # (monotonic ts, list)
+_custom_inst_cache = (0.0, None)
+
+
+def invalidate_instance_cache():
+    """配置变更后主动失效（新建/编辑/删除环境、自定义数据源时调用）"""
+    global _auto_inst_cache, _custom_inst_cache
+    with _inst_cache_lock:
+        _auto_inst_cache = (0.0, None)
+        _custom_inst_cache = (0.0, None)
+
+
+def _cache_hit(cell):
+    """命中则返回浅拷贝（调用方可能改字段，避免污染缓存），未命中返回 None"""
+    ts, items = cell
+    if items is not None and time.monotonic() - ts < INSTANCE_CACHE_TTL:
+        return [dict(i) for i in items]
+    return None
+
+
+def discover_mysql_instances(use_cache=True):
+    """自动发现所有含 mysql 中间件的环境，返回连接信息列表（默认走短 TTL 缓存）"""
+    global _auto_inst_cache
+    if use_cache:
+        cached = _cache_hit(_auto_inst_cache)
+        if cached is not None:
+            return cached
+
+    # 4 个设置项 + 产物目录一次性批量读取（1 条 SQL）：原先逐键读库，41 个环境里
+    # _get_mysql_nodeport 每次再读一次 yaml_output_dir，跨网段 MySQL 下就是 ~40 次往返
+    from modules.system.settings_service import get_settings
+    cfg = get_settings(
+        ['k8s_master_ip', 'mysql_default_user', 'mysql_default_pass',
+         'ignored_projects', 'yaml_output_dir'],
+        {'k8s_master_ip': '', 'mysql_default_user': '', 'mysql_default_pass': '',
+         'ignored_projects': '', 'yaml_output_dir': ''},
+    )
+    host = cfg['k8s_master_ip']
+    user = cfg['mysql_default_user']
+    password = cfg['mysql_default_pass']
+    output_dir = cfg['yaml_output_dir']
 
     if not host:
         return []
 
     # 忽略的项目：读取通用「项目忽略管理」(ignored_projects)，这些项目下的实例不展示
-    ignore_projects = _parse_ignore_projects(_get_setting('ignored_projects', ''))
+    ignore_projects = _parse_ignore_projects(cfg['ignored_projects'])
 
-    environments = Environment.query.filter_by(is_deleted=False).all()
+    # joinedload：预先带出 project，避免逐个环境懒加载（N+1）
+    from sqlalchemy.orm import joinedload
+    environments = (Environment.query.options(joinedload(Environment.project))
+                    .filter_by(is_deleted=False).all())
     instances = []
 
     for env in environments:
@@ -102,7 +154,7 @@ def discover_mysql_instances():
             continue
 
         # 端口：优先取 product yaml 中真实 nodePort，回退为 base+index
-        port = _get_mysql_nodeport(project_name, env.name)
+        port = _get_mysql_nodeport(project_name, env.name, output_dir)
         if port is None:
             base_port = config.get('middleware_port', 30090)
             port = base_port + names.index('mysql')
@@ -118,11 +170,20 @@ def discover_mysql_instances():
             'password': password,
         })
 
+    if use_cache:
+        with _inst_cache_lock:
+            _auto_inst_cache = (time.monotonic(), list(instances))
     return instances
 
 
-def discover_custom_instances():
+def discover_custom_instances(use_cache=True):
     """获取所有自定义数据源，返回与 discover_mysql_instances 相同结构的列表"""
+    global _custom_inst_cache
+    if use_cache:
+        cached = _cache_hit(_custom_inst_cache)
+        if cached is not None:
+            return cached
+
     sources = CustomDatasource.query.order_by(CustomDatasource.id).all()
     instances = []
     for s in sources:
@@ -138,7 +199,24 @@ def discover_custom_instances():
             'source_type': 'custom',
             'description': s.description,
         })
+
+    if use_cache:
+        with _inst_cache_lock:
+            _custom_inst_cache = (time.monotonic(), list(instances))
     return instances
+
+
+def instance_name_map():
+    """instance_id(str) → 展示名
+
+    日志列表/SSE 专用：一次构建全量映射（走缓存），避免「每条日志一次全量发现」。
+    """
+    names = {}
+    for i in discover_mysql_instances():
+        names[str(i['id'])] = i['name']
+    for i in discover_custom_instances():
+        names[str(i['id'])] = i['name']
+    return names
 
 
 def get_instance_by_id(instance_id):
@@ -180,13 +258,17 @@ def get_instance_by_id(instance_id):
     return None
 
 
-def get_connection(instance_id, database=None):
-    """根据 instance_id 建立 PyMySQL 连接"""
+def get_connection(instance_id, database=None, connect_timeout=10, read_timeout=None):
+    """根据 instance_id 建立 PyMySQL 连接
+
+    connect_timeout：建连超时（DDL 同步分发传 3s，目标库不可达时快速失败、不拖住后面的目标）
+    read_timeout：读写超时（默认不限；DDL 同步不设，避免大表 ALTER 被误判超时）
+    """
     inst = get_instance_by_id(instance_id)
     if not inst:
         raise ValueError(f'未找到实例 ID={instance_id}')
 
-    return pymysql.connect(
+    kwargs = dict(
         host=inst['host'],
         port=inst['port'],
         user=inst['user'],
@@ -194,8 +276,12 @@ def get_connection(instance_id, database=None):
         database=database,
         charset='utf8mb4',
         cursorclass=pymysql.cursors.DictCursor,
-        connect_timeout=10,
+        connect_timeout=connect_timeout,
     )
+    if read_timeout:
+        kwargs['read_timeout'] = read_timeout
+        kwargs['write_timeout'] = read_timeout
+    return pymysql.connect(**kwargs)
 
 
 # ── 核心校验逻辑（移植自 mysql-collation-check） ──

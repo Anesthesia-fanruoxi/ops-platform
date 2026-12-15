@@ -152,7 +152,7 @@ func executeBuild(task *BuildTask) {
 	// 任务下发即带取消标记（push_cancel 失败/任务在途）：不再执行，直接上报取消
 	if task.CancelRequested {
 		log.Printf("[Build#%d] 任务下发即带取消标记（push_cancel 失败或任务在途），直接上报取消", task.BuildID)
-		sendResult(task.BuildID, "failed", "", "构建已取消")
+		sendResult(task.BuildID, "cancelled", "", "构建已取消")
 		return
 	}
 
@@ -212,7 +212,7 @@ func executeBuild(task *BuildTask) {
 		}
 		stepLog.log("[CANCELLED] 构建已取消")
 		sendStep(task.BuildID, stepNo, stepKey, "failed", "构建已取消")
-		sendResult(task.BuildID, "failed", "", "构建已取消")
+		sendResult(task.BuildID, "cancelled", "", "构建已取消")
 		return true
 	}
 
@@ -220,7 +220,7 @@ func executeBuild(task *BuildTask) {
 	if startStep <= 1 {
 		cancelled = sendStep(task.BuildID, 1, "clone", "running", "")
 		if cancelled {
-			sendResult(task.BuildID, "failed", "", "构建已取消")
+			sendResult(task.BuildID, "cancelled", "", "构建已取消")
 			return
 		}
 		stepLog.log(fmt.Sprintf("=== Git Clone ===\n分支: %s\nURL: %s\nDocker镜像: %s\n", task.Branch, task.Steps.GitURL, task.Steps.GitDockerImage))
@@ -242,7 +242,7 @@ func executeBuild(task *BuildTask) {
 		if success && task.Steps.BuildCommand != "" {
 			cancelled = sendStep(task.BuildID, 2, "build", "running", "")
 			if cancelled {
-				sendResult(task.BuildID, "failed", "", "构建已取消")
+				sendResult(task.BuildID, "cancelled", "", "构建已取消")
 				return
 			}
 			stepLog.log(fmt.Sprintf("\n=== 编译构建 ===\nDocker镜像: %s\n命令: %s\n", task.Steps.BuildDockerImage, task.Steps.BuildCommand))
@@ -281,7 +281,7 @@ func executeBuild(task *BuildTask) {
 		}
 		cancelled = sendStep(task.BuildID, 3, "collect", "running", "")
 		if cancelled {
-			sendResult(task.BuildID, "failed", "", "构建已取消")
+			sendResult(task.BuildID, "cancelled", "", "构建已取消")
 			return
 		}
 		stepLog.log(fmt.Sprintf("\n=== 产物收集 ===\n服务目录: %s\n产物目录: %s\n", strings.Join(task.Steps.ArtifactDirs, ", "), task.Steps.ArtifactDir))
@@ -303,7 +303,7 @@ func executeBuild(task *BuildTask) {
 		if startStep <= 4 {
 			cancelled = sendStep(task.BuildID, 4, "publish", "running", "")
 			if cancelled {
-				sendResult(task.BuildID, "failed", "", "构建已取消")
+				sendResult(task.BuildID, "cancelled", "", "构建已取消")
 				return
 			}
 			webDir := task.Steps.WebDir
@@ -337,7 +337,7 @@ func executeBuild(task *BuildTask) {
 		if startStep <= 4 {
 			cancelled = sendStep(task.BuildID, 4, "docker_build", "running", "")
 			if cancelled {
-				sendResult(task.BuildID, "failed", "", "构建已取消")
+				sendResult(task.BuildID, "cancelled", "", "构建已取消")
 				return
 			}
 			stepLog.log(fmt.Sprintf("\n=== Docker Build ===\n命名空间: %s/%s\nTag: %s\n", task.Harbor.URL, task.ImageNamespace, task.Steps.ImageTag))
@@ -370,7 +370,7 @@ func executeBuild(task *BuildTask) {
 			if task.Harbor.URL != "" {
 				cancelled = sendStep(task.BuildID, 5, "docker_push", "running", "")
 				if cancelled {
-					sendResult(task.BuildID, "failed", "", "构建已取消")
+					sendResult(task.BuildID, "cancelled", "", "构建已取消")
 					return
 				}
 				stepLog.log(fmt.Sprintf("\n=== Docker Push ===\nRegistry: %s\n镜像数: %d\n", task.Harbor.URL, len(images)))

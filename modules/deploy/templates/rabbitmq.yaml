@@ -22,8 +22,8 @@ spec:
               - command:
                   - sh
                   - -c
-                  - curl -L -v http://192.168.3.12:8080/rabbitmq_delayed_message_exchange-3.12.0.ez --output /community-plugins/rabbitmq_delayed_message_exchange-3.12.0.ez
-                image: hub.hzbxhd.com/middleware/curl
+                  - curl -fsSL --retry 30 --retry-delay 5 --retry-all-errors http://192.168.3.12:8080/rabbitmq_delayed_message_exchange-3.12.0.ez --output /community-plugins/rabbitmq_delayed_message_exchange-3.12.0.ez
+                image: ${hub_server}/middleware/curl
                 imagePullPolicy: IfNotPresent
                 name: copy-community-plugins
                 resources:

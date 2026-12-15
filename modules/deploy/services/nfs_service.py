@@ -216,17 +216,6 @@ class NFSService:
         except Exception as e:
             errors.append({'path': web_path, 'error': str(e)})
 
-        ops_path = f"{data_mount}/ops/{project_name}-{env_name}"
-        try:
-            if self.directory_exists(ops_path):
-                skipped_dirs.append({'path': ops_path, 'type': 'common'})
-            else:
-                self.create_directory(ops_path)
-                created_dirs.append({'path': ops_path, 'type': 'common'})
-            print(f"[部署] 运维目录创建完成: {ops_path}")
-        except Exception as e:
-            errors.append({'path': ops_path, 'error': str(e)})
-
         # 3. 创建中间件目录
         redis_path = f"{datastorg_mount}/{project_name}/{env_name}/redis"
         try:
@@ -279,7 +268,6 @@ class NFSService:
             {'path': f"{data_mount}/{project_name}/{env_name}/key", 'desc': 'Key'},
             {'path': f"{data_mount}/{project_name}/{env_name}/yiqianbao", 'desc': 'Yiqianbao'},
             {'path': f"{data_mount}/{project_name}/{env_name}/web", 'desc': 'Web'},
-            {'path': f"{data_mount}/ops/{project_name}-{env_name}", 'desc': 'Ops'},
             {'path': f"{datastorg_mount}/{project_name}/{env_name}/redis", 'desc': 'Redis'},
             {'path': f"{datastorg_mount}/{project_name}/{env_name}/nacos", 'desc': 'Nacos'},
         ])
@@ -529,7 +517,6 @@ class NFSService:
         dirs_to_recycle = [
             (f"{logs_mount}/{env_full}", 'logs'),
             (f"{data_mount}/{project_name}/{env_name}", 'project'),
-            (f"{data_mount}/ops/{env_full}", 'ops'),
             (f"{datastorg_mount}/{project_name}/{env_name}", 'datastorg'),
         ]
 
@@ -612,7 +599,6 @@ class NFSService:
         dirs_to_restore = [
             ('logs', f"{logs_mount}/{env_full}"),
             ('project', f"{data_mount}/{project_name}/{env_name}"),
-            ('ops', f"{data_mount}/ops/{env_full}"),
             ('datastorg', f"{datastorg_mount}/{project_name}/{env_name}"),
         ]
 

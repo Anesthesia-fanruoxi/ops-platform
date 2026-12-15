@@ -280,9 +280,11 @@ class _StepLineSplitter:
 
     def feed(self, text):
         self._buf += text
+        # 按 split 一次性切行（不能循环 buf.split('\n', 1) 切片：大日志下为 O(n²)，1MB 日志可卡 7~9s）
+        lines = self._buf.split('\n')
+        self._buf = lines.pop()
         out = []
-        while '\n' in self._buf:
-            line, self._buf = self._buf.split('\n', 1)
+        for line in lines:
             key = _LOG_STEP_MARKERS.get(line.strip())
             if key:
                 self._cur = key
@@ -291,13 +293,20 @@ class _StepLineSplitter:
 
 
 def _merge_step_segments(segments):
-    """合并相邻同 step 段，减少帧数"""
+    """合并相邻同 step 段，减少帧数；用列表收集后一次 join（避免逐行字符串相加的 O(n²)）"""
     merged = []
+    cur_step = None
+    cur_parts = None
     for step, text in segments:
-        if merged and merged[-1][0] == step:
-            merged[-1] = (step, merged[-1][1] + text)
+        if cur_parts is not None and step == cur_step:
+            cur_parts.append(text)
         else:
-            merged.append((step, text))
+            if cur_parts is not None:
+                merged.append((cur_step, ''.join(cur_parts)))
+            cur_step = step
+            cur_parts = [text]
+    if cur_parts is not None:
+        merged.append((cur_step, ''.join(cur_parts)))
     return merged
 
 
