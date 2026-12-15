@@ -7,8 +7,16 @@ kubeconfig 内容存于系统设置 k8s_kubeconfig；可选 k8s_api_server 覆�
 """
 
 import datetime
+import threading
+import time
 
-from modules.system.settings_service import get_setting
+from modules.system.settings_service import get_setting, get_settings
+
+# 解析后的 kubeconfig Configuration 缓存：(kubeconfig 原文, api_server) -> (config, expire_ts)
+# kubeconfig 原文每次仍从 settings 读取，配置变更立即生效；避免每次 K8s 调用都重复 YAML 解析/装载
+_CONFIG_CACHE = {}
+_CONFIG_CACHE_TTL = 300
+_CONFIG_CACHE_LOCK = threading.Lock()
 
 
 class KubeNotConfigured(Exception):
@@ -17,15 +25,23 @@ class KubeNotConfigured(Exception):
 
 
 def _build_client_config():
-    """从系统设置构建客户端配置（每次请求新建，配置修改即时生效）"""
+    """从系统设置构建客户端配置（每次请求新建，配置修改即时生效；解析结果按配置原文缓存）"""
     try:
         from kubernetes import client
     except ImportError:
         raise KubeNotConfigured('未安装 kubernetes 依赖，请执行 pip install kubernetes')
 
-    kubeconfig_text = get_setting('k8s_kubeconfig', '')
+    _settings = get_settings(['k8s_kubeconfig', 'k8s_api_server'])
+    kubeconfig_text = _settings.get('k8s_kubeconfig', '')
     if not kubeconfig_text:
         raise KubeNotConfigured('系统设置未配置 k8s_kubeconfig（K8s admin.conf），请在系统设置页粘贴保存')
+    api_server = _settings.get('k8s_api_server', '')
+    cache_key = (kubeconfig_text, api_server)
+    now = time.time()
+    with _CONFIG_CACHE_LOCK:
+        cached = _CONFIG_CACHE.get(cache_key)
+        if cached and cached[1] > now:
+            return cached[0]
 
     try:
         # KubeConfigLoader 在 kubernetes 36.x 位于 kubernetes.config.kube_config；
@@ -38,23 +54,38 @@ def _build_client_config():
     except Exception as e:
         raise KubeNotConfigured(f'kubeconfig 解析失败: {e}')
 
-    api_server = get_setting('k8s_api_server', '')
     if api_server:
         client_config.host = api_server
     client_config.assert_hostname = False
+
+    with _CONFIG_CACHE_LOCK:
+        if len(_CONFIG_CACHE) >= 8:
+            # 清理过期项；仍超限（频繁改配置）整体重置，避免无界增长
+            expired = [k for k, v in _CONFIG_CACHE.items() if v[1] <= now]
+            for k in expired:
+                _CONFIG_CACHE.pop(k, None)
+            if len(_CONFIG_CACHE) >= 8:
+                _CONFIG_CACHE.clear()
+        _CONFIG_CACHE[cache_key] = (client_config, now + _CONFIG_CACHE_TTL)
     return client_config
 
 
-def _build_core_api():
+def _new_api_client(config=None):
+    """构建 ApiClient：传入已加载配置时不再读 DB/YAML（供并行请求复用同一份配置）"""
+    from kubernetes import client
+    return client.ApiClient(config if config is not None else _build_client_config())
+
+
+def _build_core_api(config=None):
     """构建 CoreV1Api（Pod/Service/日志）"""
     from kubernetes import client
-    return client.CoreV1Api(client.ApiClient(_build_client_config()))
+    return client.CoreV1Api(_new_api_client(config))
 
 
-def _build_apps_api():
+def _build_apps_api(config=None):
     """构建 AppsV1Api（Deployment 不在 CoreV1Api 上）"""
     from kubernetes import client
-    return client.AppsV1Api(client.ApiClient(_build_client_config()))
+    return client.AppsV1Api(_new_api_client(config))
 
 
 def _pod_summary(pod):
@@ -115,9 +146,9 @@ def _pick_container(core, namespace, pod_name, prefer=''):
     return names[0]
 
 
-def list_deployments(namespace):
+def list_deployments(namespace, config=None):
     """实时读取 namespace 下所有 Deployment（镜像/副本/容器 env），返回 [{name, image, replicas, containers}]"""
-    api = _build_apps_api()
+    api = _build_apps_api(config)
     try:
         deps = api.list_namespaced_deployment(namespace=namespace)
     except Exception as e:
@@ -180,9 +211,9 @@ def _env_source(value_from):
     return 'valueFrom'
 
 
-def list_k8s_services(namespace):
+def list_k8s_services(namespace, config=None):
     """实时读取 namespace 下所有 Service（nodePort/port 映射）"""
-    api = _build_core_api()
+    api = _build_core_api(config)
     try:
         svcs = api.list_namespaced_service(namespace=namespace)
     except Exception as e:
@@ -201,9 +232,9 @@ def list_k8s_services(namespace):
     return result
 
 
-def list_pods(namespace, label_selector=''):
+def list_pods(namespace, label_selector='', config=None):
     """列出命名空间下 Pod（可按 label 过滤）"""
-    core = _build_core_api()
+    core = _build_core_api(config)
     kwargs = {}
     if label_selector:
         kwargs['label_selector'] = label_selector
@@ -248,19 +279,21 @@ def _watch(api, list_fn, namespace, timeout_seconds, mapper):
 
 def watch_deployments(namespace, timeout_seconds=30):
     """Watch Deployment 事件，产出 (event_type, deployment_name)；副本/策略变更触发重建快照"""
-    return _watch(_build_apps_api(), _build_apps_api().list_namespaced_deployment,
+    api = _build_apps_api()
+    return _watch(api, api.list_namespaced_deployment,
                   namespace, timeout_seconds, lambda o: o.metadata.name)
 
 
 def watch_pods(namespace, timeout_seconds=30):
     """Watch Pod 事件，产出 (event_type, pod_summary)；滚动更新期间实时反映 Pod 状态/镜像变化"""
-    return _watch(_build_core_api(), _build_core_api().list_namespaced_pod,
+    core = _build_core_api()
+    return _watch(core, core.list_namespaced_pod,
                   namespace, timeout_seconds, _pod_summary)
 
 
-def list_configmap_names(namespace):
+def list_configmap_names(namespace, config=None):
     """实时读取 namespace 下所有 ConfigMap 名字集合（服务是否接入 Nacos 的判断依据）"""
-    core = _build_core_api()
+    core = _build_core_api(config)
     try:
         cms = core.list_namespaced_config_map(namespace=namespace)
     except Exception as e:
@@ -307,11 +340,21 @@ def build_service_snapshot(namespace, env_nacos=None, env_apollo=None):
     env_nacos / env_apollo：环境级中间件判定（middleware 目录），True/False 时与环境级合并；
     None 时仅保留服务级结果（兼容未感知环境的调用方）。
     """
-    deps = list_deployments(namespace)
-    k8s_svcs = {s['name']: s['ports'] for s in list_k8s_services(namespace)}
-    cm_names = list_configmap_names(namespace)
+    # 配置只读一次；四个独立的 K8s 列表请求并行发出（原先串行 + 每次重建配置，
+    # 首屏服务卡片快照约 1.2~1.9s → 并行后由最慢的单个请求决定）
+    config = _build_client_config()
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        f_deps = pool.submit(list_deployments, namespace, config)
+        f_svcs = pool.submit(list_k8s_services, namespace, config)
+        f_cms = pool.submit(list_configmap_names, namespace, config)
+        f_pods = pool.submit(list_pods, namespace, '', config)
+        deps = f_deps.result()
+        k8s_svcs = {s['name']: s['ports'] for s in f_svcs.result()}
+        cm_names = f_cms.result()
+        pods_list = f_pods.result()
     pods_map = {}
-    for pod in list_pods(namespace):
+    for pod in pods_list:
         key = pod.get('app') or ''
         if key:
             pods_map.setdefault(key, []).append(pod)
