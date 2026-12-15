@@ -76,6 +76,7 @@ DELETE {harbor}/api/v2.0/projects/middleware/repositories/ops-platform/artifacts
 | 1.43 | 2026-11-26 | 工作区构建（未单独入库）：服务端口以各仓库真实监听的 service_port 生成容器端口/Service/探针；Apollo Portal NodePort 解析增加容器化环境查 K8s Service 的兜底与 30s 缓存 | a13bb8f（对应提交） | sha256:d7c0ad0f070836187d757d0a3bb5e5f67969ef5de404d4ef532e94006f05029e |
 | 1.44 | 2026-11-27 | Apollo 配置读取提速：会话按 Portal 地址复用、去掉每次 26KB 的 /apps 登录校验，envs/appId/namespace 列表进程级缓存；配置内容只取指定 namespace 的 items，namespace 下拉拆独立接口并行加载，切换 namespace 只发一次 items 请求（实测 2.05s → 57~283ms） | 1fe79fa | sha256:75e797288c971e86c23da6a1f989f9b7416e946eead1242e1282623df10d8c97 |
 | 1.49 | 2026-12-15 | 构建日志大日志提速：`_StepLineSplitter`/`_merge_step_segments` 改 O(n)（1MB 日志 TTFB 8~9s → 约 1s）；取消通知改 `cancelled` 状态（Agent 上报 cancelled + Master 兼容旧 Agent、卡片灰色「已取消」）；含工作区 DDL 自动同步按目标库并行/忽略删除语义与部署模板更新（Harbor 已有未登记 1.46~1.48，本次顺延为 1.49） | ecb2792 | sha256:e6e4b029895bb0757434552465b39ac1e125bf92b0e6f3545e4e85a5536edcae |
+| 1.50 | 2026-12-15 | 服务信息页 /api/stream 首帧提速：kubeconfig 解析按原文缓存（5min）+ 一次批量读设置；`build_service_snapshot` 的 Deployment/Service/ConfigMap/Pod 四个 K8s 列表请求并行发出并复用同一份配置，watch 复用单 ApiClient（线上 svc 快照首帧预计 1.2s → 约 0.4s） | fd71ed8 | sha256:47acda066e1f24c745ed9ebb5ae04cc33cad333571841c00f528290e22735962 |
 
-> 下一版本：**1.50**（build 时自动递增并回填本表）
+> 下一版本：**1.51**（build 时自动递增并回填本表）
 > 历史行中 tag 已从仓库清理（仅保留最近 3 个），行本身保留作构建历史记录
