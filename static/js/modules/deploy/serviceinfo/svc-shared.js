@@ -60,6 +60,6 @@ let svcLogKeySeq = 0;  // 日志行稳定 key 计数器（splice 后剩余行 ke
 // 暂停追踪：新行只进积压区不渲染；积压达到上限后断开连接，由用户「重连」重新拉取
 const SVC_LOG_MAX_LINES = 1000;      // 已渲染行上限（超出丢最旧）
 const SVC_LOG_BACKLOG_MAX = 500;     // 暂停积压上限
-const SVC_LOG_DRAIN_BATCH = 20;      // 恢复追踪时每批吐出条数
-const SVC_LOG_DRAIN_MS = 500;        // 每批间隔（毫秒）→ 约 20 条 / 0.5 秒
+const SVC_LOG_DRAIN_BATCH = 50;      // 恢复追踪时每批吐出条数
+const SVC_LOG_DRAIN_MS = 500;        // 每批间隔（毫秒）→ 约 50 条 / 0.5 秒
 const SVC_LOG_BACKLOG_HARD_MAX = 2000; // 追平积压期间新行继续排队的安全上限

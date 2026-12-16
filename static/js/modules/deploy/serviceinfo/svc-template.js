@@ -359,39 +359,24 @@ window.SvcTemplate = `
     </div>
   </div>
 
-  <!-- 运行日志弹窗（SSE 终端式；支持全屏，ESC 退出全屏） -->
-  <el-dialog v-model="logVisible" width="80%" top="10vh"
+  <!-- 运行日志弹窗（左侧服务列表 + 单屏/多服务分屏；支持全屏，ESC 退出全屏） -->
+  <el-dialog v-model="logVisible" width="86%" top="7vh" destroy-on-close
              class="svc-log-dialog" :close-on-press-escape="false"
              :fullscreen="logFullscreen" :class="{ 'svc-log-fs': logFullscreen }" @close="onLogDialogClose">
     <template #header>
       <div class="svc-log-header">
         <span class="svc-log-title">运行日志 - [[ logServiceName ]]</span>
-        <span class="svc-log-count">共 [[ logLines.length ]] 行</span>
-        <span class="svc-log-status">
-          <span :style="{ width:'8px',height:'8px',borderRadius:'50%',background: logStatusColor }"></span>
-          [[ logStatusText ]]
-        </span>
-        <!-- 积压：点击回到底部，立即吐完积压并恢复实时渲染 -->
-        <span v-if="logBacklogCount" class="svc-log-backlog"
-              title="点击回到底部并恢复实时渲染（会清空搜索）" @click="logJumpToLive">积压 [[ logBacklogCount ]] 行 ⇩</span>
+        <span v-if="logFullscreen" class="svc-log-fs-tip">按 ESC 退出全屏</span>
         <span class="svc-log-header-tools">
-          <el-input v-model="logSearchInput" ref="logSearch" size="small" style="width:260px;" clearable
-                    placeholder="搜索（回车定位，Ctrl+F 聚焦）" @clear="commitLogSearch" @keydown.enter="onLogSearchEnter">
-            <template #prefix><span class="svc-input-icon">🔍</span></template>
-          </el-input>
-          <span v-if="logSearchWord" style="color:#a8bcc0;font-size:12px;white-space:nowrap">[[ logSearchMatches.length ? (logSearchIdx + 1) + '/' + logSearchMatches.length : '无匹配' ]]</span>
-          <el-button v-if="logSearchWord" size="small" :disabled="!logSearchMatches.length" @click="logSearchJump(-1)">↑</el-button>
-          <el-button v-if="logSearchWord" size="small" :disabled="!logSearchMatches.length" @click="logSearchJump(1)">↓</el-button>
-          <span v-if="logFullscreen" class="svc-log-fs-tip">按 ESC 退出全屏</span>
           <el-button size="small" @click="toggleLogFullscreen">[[ logFullscreen ? '退出全屏' : '⛶ 全屏' ]]</el-button>
-          <el-button size="small" :type="logPaused ? 'warning' : ''" @click="toggleLogPause">[[ logPaused ? '▶ 恢复追踪' : '⏸ 暂停追踪' ]]</el-button>
-          <el-button size="small" @click="connectLogStream">重连</el-button>
-          <el-button size="small" plain @click="clearLogScreen">清屏</el-button>
           <el-button size="small" @click="openLogInNewTab">↗ 新标签页</el-button>
         </span>
       </div>
     </template>
-    <div class="svc-log-terminal" ref="logBox" @scroll="onLogBoxScroll"><svc-log-lines :lines="logLines" :search-word="logSearchWord" :current-key="logCurrentKey"></svc-log-lines></div>
+    <svc-log-workspace ref="logWs" :key="logWsKey"
+                       :project="selectedProject" :env="selectedEnv"
+                       :initial-service="logServiceName" :initial-pod="logPod" :tail="logTail"
+                       embedded></svc-log-workspace>
   </el-dialog>
 
   <!-- 环境变量弹窗 -->

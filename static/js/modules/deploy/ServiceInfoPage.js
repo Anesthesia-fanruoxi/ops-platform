@@ -21,7 +21,7 @@
 const ServiceInfoPage = {
   name: 'ServiceInfoPage',
   compilerOptions: { delimiters: ['[[', ']]'] },
-  components: { SvcLogLines },
+  components: { SvcLogLines, SvcLogWorkspace },
   mixins: [SvcMixinServiceList, SvcMixinQuickBuild, SvcMixinBuildProgress, SvcMixinLog, SvcMixinLogfile, SvcMixinNacos, SvcMixinApollo, SvcMixinNacosRender, SvcMixinNacosMinimap, SvcMixinDiff, SvcMixinMisc],
   template: window.SvcTemplate,
 };
