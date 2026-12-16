@@ -657,7 +657,16 @@
 .lvws-sidebar {
   flex: 0 0 224px; width: 224px; background: #0d3545; border-right: 1px solid #1c4a5e;
   display: flex; flex-direction: column; min-height: 0;
+  transition: flex-basis .18s ease, width .18s ease;
 }
+.lvws-sidebar.collapsed { flex: 0 0 38px; width: 38px; align-items: center; padding-top: 8px; }
+.lvws-sb-rail { flex: 1 1 auto; display: flex; justify-content: center; align-items: flex-start; }
+.lvws-sb-toggle {
+  margin-left: auto; border: none; background: transparent; color: #6f94a0; font-size: 15px;
+  line-height: 1.2; cursor: pointer; padding: 1px 5px; border-radius: 4px; font-family: inherit;
+}
+.lvws-sb-toggle:hover { background: #14465c; color: #d4e6ea; }
+.lvws-sidebar.collapsed .lvws-sb-toggle { margin-left: 0; }
 .lvws-sb-head { display: flex; align-items: center; gap: 7px; padding: 11px 12px 8px; }
 .lvws-sb-head .t { font-size: 13px; font-weight: 600; color: #cfe2e6; }
 .lvws-sb-head .cnt {
@@ -790,6 +799,22 @@
 }
 .lvws-svc-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lvws-pane .lvws-svc-bar { padding: 6px 10px; font-size: 12px; }
+.lvws-svc-bar { flex-wrap: wrap; row-gap: 5px; }
+.lvws-pane-spacer { flex: 1 1 auto; min-width: 4px; }
+.lvws-svc-bar .lvws-pbtn {
+  background: #0f3a4c; border: 1px solid #1c4a5e; color: #a8bcc0; padding: 3px 8px;
+  border-radius: 5px; font-size: 11.5px;
+}
+.lvws-svc-bar .lvws-pbtn:hover { background: #14465c; border-color: #2f5a6b; color: #d4e6ea; }
+.lvws-search.lvws-pane-search { width: 220px; flex: 1 1 160px; max-width: 260px; padding: 2px 7px; }
+.lvws-pane .lvws-pane-count { display: none; }
+.lvws-pane .lvws-svc-title { max-width: 38%; }
+.lvws-pane .lvws-search.lvws-pane-search {
+  width: 120px; flex: 1 1 80px; min-width: 64px; max-width: 200px; padding: 1px 5px;
+}
+.lvws-pane .lvws-search.lvws-pane-search input { font-size: 11px; }
+.lvws-pane .lvws-backlog { padding: 0 6px; font-size: 10.5px; }
+.lvws-view-seg button { min-width: 72px; }
 .lvws-pane-grid {
   flex: 1 1 auto; min-height: 0; display: grid; gap: 8px; padding: 10px 12px 12px;
   grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; overflow: hidden;

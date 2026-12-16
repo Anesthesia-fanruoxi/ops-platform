@@ -58,8 +58,8 @@ let svcLogKeySeq = 0;  // 日志行稳定 key 计数器（splice 后剩余行 ke
 
 // 日志流渲染参数（运行日志弹窗 / 独立标签页共用）
 // 暂停追踪：新行只进积压区不渲染；积压达到上限后断开连接，由用户「重连」重新拉取
-const SVC_LOG_MAX_LINES = 1000;      // 已渲染行上限（超出丢最旧）
-const SVC_LOG_BACKLOG_MAX = 500;     // 暂停积压上限
+const SVC_LOG_MAX_LINES = 500;       // 默认展示上限（超出丢最旧）
+const SVC_LOG_BACKLOG_MAX = 500;     // 暂停/搜索/上滚积压上限
 const SVC_LOG_DRAIN_BATCH = 50;      // 恢复追踪时每批吐出条数
-const SVC_LOG_DRAIN_MS = 500;        // 每批间隔（毫秒）→ 约 50 条 / 0.5 秒
+const SVC_LOG_DRAIN_MS = 200;        // 每批间隔（毫秒）→ 约 50 条 / 0.2 秒，500 行最多 2 秒追平
 const SVC_LOG_BACKLOG_HARD_MAX = 2000; // 追平积压期间新行继续排队的安全上限

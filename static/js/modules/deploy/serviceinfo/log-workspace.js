@@ -31,6 +31,7 @@ const SvcLogWorkspace = {
       servicesLoading: false,
       servicesError: '',
       svcFilter: '',
+      sbCollapsed: false,    // 左侧服务列表收起态（收起后只留展开按钮，日志区更宽）
       mode: 'single',        // single | multi
       multiLayout: 'grid',   // 分屏布局：grid 田字格（2×2）| columns 列展开（横向等分 n 列）
       panes: [],             // 最多 4 个窗格（单屏时仅 1 个）
@@ -84,6 +85,7 @@ const SvcLogWorkspace = {
     // 非响应式运行时：paneId -> { unsub, pending, raf }
     this._rt = {};
     this._keySeq = 0;
+    try { this.sbCollapsed = localStorage.getItem('svc_log_sidebar_collapsed') === '1'; } catch (e) { /* 忽略 */ }
     if (this.initialService) {
       this.addPane(this.initialService, this.initialPod || '');
     }
@@ -98,6 +100,10 @@ const SvcLogWorkspace = {
     this._rt = {};
   },
   methods: {
+    toggleSidebar() {
+      this.sbCollapsed = !this.sbCollapsed;
+      try { localStorage.setItem('svc_log_sidebar_collapsed', this.sbCollapsed ? '1' : '0'); } catch (e) { /* 忽略 */ }
+    },
     // ─── 基础数据 ────────────────────────────────────────────
     loadServices() {
       if (!this.project || !this.env) {
@@ -244,6 +250,15 @@ const SvcLogWorkspace = {
       }
       this.mode = m;
     },
+    // 顶部三个显示模式：单服务显示 / 列显示 / 田字显示
+    setView(view) {
+      if (view === 'single') {
+        this.setMode('single');
+        return;
+      }
+      this.multiLayout = view;   // 'columns' | 'grid'
+      if (this.mode !== 'multi') this.setMode('multi');
+    },
     toggleZoom(pane) {
       if (!pane) return;
       if (this.zoomPaneId === pane.id) {
@@ -273,15 +288,10 @@ const SvcLogWorkspace = {
         if (pane.service !== name) this.bindPaneService(pane, name, '');
         return;
       }
-      // 分屏（含放大态）
+      // 列显示 / 田字显示：点已开服务 = 关闭该窗格；点未开服务 = 新增（满 4 个则替换当前焦点窗格）
       const existing = this.panes.find(p => p.service === name);
       if (existing) {
-        if (this.zoomPane && this.zoomPane.id !== existing.id) this.zoomPaneId = '';
-        this.activePaneId = existing.id;
-        return;
-      }
-      if (this.zoomPane) {
-        if (this.zoomPane.service !== name) this.bindPaneService(this.zoomPane, name, '');
+        this.closePane(existing);
         return;
       }
       if (this.panes.length < 4) { this.addPane(name); return; }
@@ -290,11 +300,6 @@ const SvcLogWorkspace = {
         ElementPlus.ElMessage.info('已达 4 个窗格上限，已在当前窗格切换为 ' + name);
         this.bindPaneService(target, name, '');
       }
-    },
-    onEmptySelect(e) {
-      const name = e.target.value;
-      e.target.value = '';
-      if (name) this.addPane(name);
     },
 
     // ─── SSE 流（每窗格独立 EventSource；切换服务/Pod 即重连，旧服务不保留积压） ──
@@ -643,16 +648,15 @@ const SvcLogWorkspace = {
       });
     },
     focusSearch() {
-      if (this.mode === 'single' && this.$refs.searchInput) {
-        this.$refs.searchInput.focus();
-      }
+      const p = this.focusPane;
+      if (!p) return;
+      const el = document.getElementById('lvws-search-' + p.id);
+      if (el) el.focus();
     },
     onWinKeydown(e) {
       if (e.ctrlKey && (e.key === 'f' || e.key === 'F')) {
-        if (this.mode === 'single') {
-          e.preventDefault();
-          this.focusSearch();
-        }
+        e.preventDefault();
+        this.focusSearch();
       } else if (e.key === 'Escape' && this.zoomPaneId) {
         this.zoomPaneId = '';
       }
@@ -707,85 +711,49 @@ const SvcLogWorkspace = {
         <span class="lvws-title">运行日志</span>
         <span class="lvws-sep"></span>
         <span class="lvws-crumb">项目 <b>[[ project ]]</b> · 环境 <b>[[ env ]]</b></span>
-        <template v-if="mode === 'single' && singlePane">
-          <span class="lvws-pill">共 [[ singlePane.lines.length ]] 行</span>
-          <span class="lvws-status" :class="paneStatusClass(singlePane)">● [[ paneStatusText(singlePane) ]]</span>
-          <span v-if="singlePane.backlogCount" class="lvws-backlog"
-                title="点击回到底部并恢复实时渲染（会清空搜索）"
-                @click="jumpToLive(singlePane)">积压 [[ singlePane.backlogCount ]] 行 ⇩</span>
-        </template>
-        <template v-else-if="mode === 'single'">
-          <span class="lvws-pill">未选择服务</span>
-        </template>
-        <template v-else>
-          <span class="lvws-pill">已开 [[ panes.length ]] / 4</span>
-        </template>
+        <span v-if="mode !== 'single' || !singlePane" class="lvws-pill">[[ mode === 'single' ? '未选择服务' : '已开 ' + panes.length + ' / 4' ]]</span>
       </div>
       <div class="lvws-topbar-right">
-        <div class="lvws-seg">
-          <button :class="{ on: mode === 'single' }" @click="setMode('single')">单屏</button>
-          <button :class="{ on: mode === 'multi' }" @click="setMode('multi')">⊞ 分屏</button>
+        <div class="lvws-seg lvws-view-seg">
+          <button :class="{ on: mode === 'single' }" @click="setView('single')">单服务显示</button>
+          <button :class="{ on: mode === 'multi' && multiLayout === 'columns' }" @click="setView('columns')">列显示</button>
+          <button :class="{ on: mode === 'multi' && multiLayout === 'grid' }" @click="setView('grid')">田字显示</button>
         </div>
-        <div class="lvws-seg lvws-layout-seg" v-if="mode === 'multi' && !zoomPane">
-          <button :class="{ on: multiLayout === 'grid' }" title="2×2 田字格展示" @click="multiLayout = 'grid'">田字格</button>
-          <button :class="{ on: multiLayout === 'columns' }" title="已开窗格横向并排、等分列宽" @click="multiLayout = 'columns'">列展开</button>
-        </div>
-        <template v-if="mode === 'single'">
-          <div class="lvws-search" v-if="singlePane">
-            <span class="ic">🔍</span>
-            <input ref="searchInput" v-model="singlePane.searchInput"
-                   placeholder="搜索（回车定位，Ctrl+F 聚焦）"
-                   @input="onSearchInput(singlePane, $event.target.value)"
-                   @keydown.enter="onSearchEnter(singlePane)">
-            <span v-if="singlePane.searchWord" class="lvws-hit">[[ searchHitText(singlePane) ]]</span>
-            <button v-if="singlePane.searchWord" class="lvws-mini" :disabled="!paneMatches(singlePane).length" @click="searchJump(singlePane, -1)">↑</button>
-            <button v-if="singlePane.searchWord" class="lvws-mini" :disabled="!paneMatches(singlePane).length" @click="searchJump(singlePane, 1)">↓</button>
-            <button v-if="singlePane.searchInput" class="lvws-mini" title="清空搜索" @click="clearSearch(singlePane)">✕</button>
-          </div>
-        </template>
-        <template v-else>
-          <select class="lvws-add-sel" v-if="!zoomPane" :disabled="panes.length >= 4" @change="onEmptySelect($event)">
-            <option value="">[[ panes.length >= 4 ? '已达 4 框上限' : '＋ 添加服务…' ]]</option>
-            <option v-for="svc in services" :key="svc.name" :value="svc.name" :disabled="isSvcOpen(svc.name)">[[ svc.name ]][[ isSvcOpen(svc.name) ? '（已开）' : '' ]]</option>
-          </select>
-        </template>
-        <template v-if="focusPane">
-          <button class="lvws-btn" :class="{ warning: focusPane.paused }" @click="togglePause(focusPane)">[[ focusPane.paused ? '▶ 恢复追踪' : '⏸ 暂停追踪' ]]</button>
-          <button class="lvws-btn" v-if="!focusPane.connected && !focusPane.connecting" @click="reconnectPane(focusPane)">重连</button>
-          <button class="lvws-btn" @click="clearPane(focusPane)">清屏</button>
-          <button class="lvws-btn" v-if="mode === 'multi'" @click="toggleZoom(focusPane)">[[ zoomPane ? '⤡ 还原' : '⤢ 放大' ]]</button>
-        </template>
-        <template v-if="embedded">
-          <button class="lvws-btn" @click="requestToggleFullscreen">[[ fullscreen ? '退出全屏' : '⛶ 全屏' ]]</button>
-          <button class="lvws-btn" @click="openInNewTab">↗ 新标签页</button>
-          <button class="lvws-btn lvws-close-btn" title="关闭" @click="requestClose">✕</button>
-        </template>
+        <button v-if="embedded" class="lvws-btn" @click="requestToggleFullscreen">[[ fullscreen ? '退出全屏' : '⛶ 全屏' ]]</button>
+        <button v-if="embedded" class="lvws-btn" @click="openInNewTab">↗ 新标签页</button>
+        <button v-if="embedded" class="lvws-btn lvws-close-btn" title="关闭" @click="requestClose">✕</button>
       </div>
     </div>
     <div class="lvws-body">
-      <aside class="lvws-sidebar">
-        <div class="lvws-sb-head">
-          <span class="t">服务列表</span>
-          <span class="cnt">[[ filteredServices.length ]]</span>
+      <aside class="lvws-sidebar" :class="{ collapsed: sbCollapsed }">
+        <div class="lvws-sb-rail" v-if="sbCollapsed">
+          <button class="lvws-sb-toggle" title="展开服务列表" @click="toggleSidebar">»</button>
         </div>
-        <div class="lvws-sb-search">
-          <span class="ic">🔍</span>
-          <input v-model="svcFilter" placeholder="过滤服务…">
-        </div>
-        <div class="lvws-sb-group">全部服务</div>
-        <div class="lvws-sb-list">
-          <div v-if="servicesLoading" class="lvws-sb-empty">加载服务列表…</div>
-          <div v-else-if="servicesError" class="lvws-sb-empty">[[ servicesError ]]</div>
-          <div v-else-if="!filteredServices.length" class="lvws-sb-empty">暂无匹配服务</div>
-          <div v-for="svc in filteredServices" :key="svc.name"
-               class="lvws-svc-item" :class="{ active: isSvcActive(svc.name) }"
-               @click="onSidebarClick(svc.name)">
-            <span class="lvws-dot" :class="svcDot(svc)"></span>
-            <span class="lvws-svc-name" :title="svc.name">[[ svc.name ]]</span>
-            <span v-if="mode === 'multi' && isSvcOpen(svc.name)" class="lvws-opened">已开</span>
-            <span v-else class="lvws-svc-meta">[[ svcMeta(svc) ]]</span>
+        <template v-else>
+          <div class="lvws-sb-head">
+            <span class="t">服务列表</span>
+            <span class="cnt">[[ filteredServices.length ]]</span>
+            <button class="lvws-sb-toggle" title="收起服务列表" @click="toggleSidebar">«</button>
           </div>
-        </div>
+          <div class="lvws-sb-search">
+            <span class="ic">🔍</span>
+            <input v-model="svcFilter" placeholder="过滤服务…">
+          </div>
+          <div class="lvws-sb-group">全部服务</div>
+          <div class="lvws-sb-list">
+            <div v-if="servicesLoading" class="lvws-sb-empty">加载服务列表…</div>
+            <div v-else-if="servicesError" class="lvws-sb-empty">[[ servicesError ]]</div>
+            <div v-else-if="!filteredServices.length" class="lvws-sb-empty">暂无匹配服务</div>
+            <div v-for="svc in filteredServices" :key="svc.name"
+                 class="lvws-svc-item" :class="{ active: isSvcActive(svc.name) }"
+                 @click="onSidebarClick(svc.name)">
+              <span class="lvws-dot" :class="svcDot(svc)"></span>
+              <span class="lvws-svc-name" :title="svc.name">[[ svc.name ]]</span>
+              <span v-if="mode === 'multi' && isSvcOpen(svc.name)" class="lvws-opened">已开</span>
+              <span v-else class="lvws-svc-meta">[[ svcMeta(svc) ]]</span>
+            </div>
+          </div>
+        </template>
       </aside>
 
       <main class="lvws-main">
@@ -794,8 +762,26 @@ const SvcLogWorkspace = {
           <template v-if="mode === 'single' || zoomPane">
             <div class="lvws-single-pane" v-for="pane in singleDisplayPanes" :key="pane.id">
               <div class="lvws-svc-bar">
-                <span class="lvws-dot" :class="paneStatusClass(pane)"></span>
-                <span class="lvws-svc-title">[[ pane.service ]]</span>
+                <span class="lvws-dot" :class="paneStatusClass(pane)" :title="paneStatusText(pane)"></span>
+                <span class="lvws-svc-title" :title="pane.service">[[ pane.service ]]</span>
+                <span class="lvws-pill lvws-pane-count">[[ pane.lines.length ]] 行</span>
+                <span v-if="pane.backlogCount" class="lvws-backlog"
+                      title="点击回到底部并恢复实时渲染（会清空搜索）"
+                      @click="jumpToLive(pane)">积压 [[ pane.backlogCount ]] 行 ⇩</span>
+                <span class="lvws-pane-spacer"></span>
+                <div class="lvws-search lvws-pane-search">
+                  <span class="ic">🔍</span>
+                  <input :id="'lvws-search-' + pane.id" v-model="pane.searchInput"
+                         placeholder="搜索过滤（回车定位，Ctrl+F 聚焦）"
+                         @input="onSearchInput(pane, $event.target.value)"
+                         @keydown.enter="onSearchEnter(pane)">
+                  <span v-if="pane.searchWord" class="lvws-hit">[[ searchHitText(pane) ]]</span>
+                  <button v-if="pane.searchWord" class="lvws-mini" :disabled="!paneMatches(pane).length" @click="searchJump(pane, -1)">↑</button>
+                  <button v-if="pane.searchWord" class="lvws-mini" :disabled="!paneMatches(pane).length" @click="searchJump(pane, 1)">↓</button>
+                  <button v-if="pane.searchInput" class="lvws-mini" title="清空搜索" @click="clearSearch(pane)">✕</button>
+                </div>
+                <button class="lvws-pbtn" @click="reconnectPane(pane)">重连</button>
+                <button class="lvws-pbtn" @click="clearPane(pane)">清屏</button>
               </div>
               <div class="lvws-term" :id="termId(pane)" @scroll="onPaneScroll(pane, $event)">
                 <div v-if="pane.connecting && !pane.lines.length" class="lvws-empty">正在连接日志流…</div>
@@ -815,8 +801,26 @@ const SvcLogWorkspace = {
                  class="lvws-pane" :class="{ focused: pane.id === activePaneId }"
                  @click="setActive(pane)">
               <div class="lvws-svc-bar">
-                <span class="lvws-dot" :class="paneStatusClass(pane)"></span>
+                <span class="lvws-dot" :class="paneStatusClass(pane)" :title="paneStatusText(pane)"></span>
                 <span class="lvws-svc-title" :title="pane.service">[[ pane.service ]]</span>
+                <span class="lvws-pill lvws-pane-count">[[ pane.lines.length ]] 行</span>
+                <span v-if="pane.backlogCount" class="lvws-backlog"
+                      title="点击回到底部并恢复实时渲染（会清空搜索）"
+                      @click.stop="jumpToLive(pane)">积压 [[ pane.backlogCount ]] 行 ⇩</span>
+                <span class="lvws-pane-spacer"></span>
+                <div class="lvws-search lvws-pane-search">
+                  <span class="ic">🔍</span>
+                  <input :id="'lvws-search-' + pane.id" v-model="pane.searchInput"
+                         placeholder="搜索过滤…"
+                         @input="onSearchInput(pane, $event.target.value)"
+                         @keydown.enter="onSearchEnter(pane)">
+                  <span v-if="pane.searchWord" class="lvws-hit">[[ searchHitText(pane) ]]</span>
+                  <button v-if="pane.searchWord" class="lvws-mini" :disabled="!paneMatches(pane).length" @click.stop="searchJump(pane, -1)">↑</button>
+                  <button v-if="pane.searchWord" class="lvws-mini" :disabled="!paneMatches(pane).length" @click.stop="searchJump(pane, 1)">↓</button>
+                  <button v-if="pane.searchInput" class="lvws-mini" title="清空搜索" @click.stop="clearSearch(pane)">✕</button>
+                </div>
+                <button class="lvws-pbtn" @click.stop="reconnectPane(pane)">重连</button>
+                <button class="lvws-pbtn" @click.stop="clearPane(pane)">清屏</button>
               </div>
               <div class="lvws-term" :id="termId(pane)" @scroll="onPaneScroll(pane, $event)">
                 <div v-if="pane.connecting && !pane.lines.length" class="lvws-empty">正在连接日志流…</div>
@@ -828,11 +832,7 @@ const SvcLogWorkspace = {
             <div v-for="n in emptySlotCount" :key="'empty-' + n" class="lvws-pane-empty">
               <span class="plus">＋</span>
               <span>添加服务窗格</span>
-              <span class="sub">最多 4 框 · 从左侧点选或下方选择</span>
-              <select class="lvws-empty-select" @change="onEmptySelect($event)">
-                <option value="">选择服务…</option>
-                <option v-for="svc in services" :key="svc.name" :value="svc.name" :disabled="isSvcOpen(svc.name)">[[ svc.name ]][[ isSvcOpen(svc.name) ? '（已开）' : '' ]]</option>
-              </select>
+              <span class="sub">点击左侧服务添加；再次点击已开服务可关闭</span>
             </div>
           </div>
         </div>
