@@ -78,6 +78,7 @@ DELETE {harbor}/api/v2.0/projects/middleware/repositories/ops-platform/artifacts
 | 1.49 | 2026-12-15 | 构建日志大日志提速：`_StepLineSplitter`/`_merge_step_segments` 改 O(n)（1MB 日志 TTFB 8~9s → 约 1s）；取消通知改 `cancelled` 状态（Agent 上报 cancelled + Master 兼容旧 Agent、卡片灰色「已取消」）；含工作区 DDL 自动同步按目标库并行/忽略删除语义与部署模板更新（Harbor 已有未登记 1.46~1.48，本次顺延为 1.49） | ecb2792 | sha256:e6e4b029895bb0757434552465b39ac1e125bf92b0e6f3545e4e85a5536edcae |
 | 1.50 | 2026-12-15 | 服务信息页 /api/stream 首帧提速：kubeconfig 解析按原文缓存（5min）+ 一次批量读设置；`build_service_snapshot` 的 Deployment/Service/ConfigMap/Pod 四个 K8s 列表请求并行发出并复用同一份配置，watch 复用单 ApiClient（线上 svc 快照首帧预计 1.2s → 约 0.4s） | fd71ed8 | sha256:47acda066e1f24c745ed9ebb5ae04cc33cad333571841c00f528290e22735962 |
 | 1.51 | 2026-12-15 | 新增按次发版固定IP出口：`cicd_builds.fixed_ip` 默认不绑定（不跨发版记忆，重跑沿用原标识）；各发版弹窗新增开关并展示标签；自动部署按标识对本次目标 Deployment YAML 注入/移除 `nodeSelector fixed-ip=true` + `dedicated=fixed-ip:NoSchedule` toleration（标记块保格式、手动调度字段结构化合并、幂等，远程与本地同步） | 42dd9bf | sha256:02c43f0463327dc87d3a7347468111a0c28083d93a5beb15edb3ac52fc02bedd |
+| 1.52 | 2026-12-16 | 日志查看升级：修复清屏误清搜索/过滤条件；新增日志工作区（`/log-view` 与服务信息页日志弹窗共用，左侧服务列表快捷切换、单屏/多服务分屏最多 4 框、田字格/列展开布局、Pod 选择；切换服务/Pod 即重连 SSE 且不保留旧积压，各窗格保留暂停积压/搜索定位/清屏/放大等原有功能）；积压追平速率调整为 50 行/0.5s | 908749e | sha256:b534654f30516e3d1cbfcf5df787b5666336107674bce48b88e3ce350bcbaa3d |
 
-> 下一版本：**1.52**（build 时自动递增并回填本表）
+> 下一版本：**1.53**（build 时自动递增并回填本表）
 > 历史行中 tag 已从仓库清理（仅保留最近 3 个），行本身保留作构建历史记录
