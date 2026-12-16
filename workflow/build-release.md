@@ -79,6 +79,7 @@ DELETE {harbor}/api/v2.0/projects/middleware/repositories/ops-platform/artifacts
 | 1.50 | 2026-12-15 | 服务信息页 /api/stream 首帧提速：kubeconfig 解析按原文缓存（5min）+ 一次批量读设置；`build_service_snapshot` 的 Deployment/Service/ConfigMap/Pod 四个 K8s 列表请求并行发出并复用同一份配置，watch 复用单 ApiClient（线上 svc 快照首帧预计 1.2s → 约 0.4s） | fd71ed8 | sha256:47acda066e1f24c745ed9ebb5ae04cc33cad333571841c00f528290e22735962 |
 | 1.51 | 2026-12-15 | 新增按次发版固定IP出口：`cicd_builds.fixed_ip` 默认不绑定（不跨发版记忆，重跑沿用原标识）；各发版弹窗新增开关并展示标签；自动部署按标识对本次目标 Deployment YAML 注入/移除 `nodeSelector fixed-ip=true` + `dedicated=fixed-ip:NoSchedule` toleration（标记块保格式、手动调度字段结构化合并、幂等，远程与本地同步） | 42dd9bf | sha256:02c43f0463327dc87d3a7347468111a0c28083d93a5beb15edb3ac52fc02bedd |
 | 1.52 | 2026-12-16 | 日志查看升级：修复清屏误清搜索/过滤条件；新增日志工作区（`/log-view` 与服务信息页日志弹窗共用，左侧服务列表快捷切换、单屏/多服务分屏最多 4 框、田字格/列展开布局、Pod 选择；切换服务/Pod 即重连 SSE 且不保留旧积压，各窗格保留暂停积压/搜索定位/清屏/放大等原有功能）；积压追平速率调整为 50 行/0.5s | 908749e | sha256:b534654f30516e3d1cbfcf5df787b5666336107674bce48b88e3ce350bcbaa3d |
+| 1.53 | 2026-12-16 | 日志页 UI 调整：顶栏统一显示项目环境与全部操作按钮（去掉服务名/Pod 展示）；内容区只保留服务名称条+日志；多窗格 SSE 改为每窗格独立 EventSource，新增/切换/关闭互不断开 | c3901fc | sha256:b78651426da92bc8221a3579005a5b7393df921767800d8aa3afc37c692b2d0a |
 
-> 下一版本：**1.53**（build 时自动递增并回填本表）
+> 下一版本：**1.54**（build 时自动递增并回填本表）
 > 历史行中 tag 已从仓库清理（仅保留最近 3 个），行本身保留作构建历史记录
