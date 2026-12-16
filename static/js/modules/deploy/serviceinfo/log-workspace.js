@@ -4,7 +4,7 @@
 //   - 单屏 / 多服务分屏（2×2 网格，最多 4 框）：每框独立 SSE
 //   - 切换服务 / Pod：关闭旧 SSE、清空旧行、重新订阅（不做积压缓存逻辑）
 //   - 清屏：只清当前窗格已显示行，保留搜索/过滤条件
-// 依赖：svc-shared.js（SvcLogLines / 常量）、svc-styles.js、utils.js（ajax/SseHub）
+// 依赖：svc-shared.js（SvcLogLines / 常量）、svc-styles.js、utils.js（ajax）
 // ============================================================
 
 const SvcLogWorkspace = {
@@ -17,11 +17,14 @@ const SvcLogWorkspace = {
     initialService: { type: String, default: '' },
     initialPod: { type: String, default: '' },
     tail: { type: Number, default: 500 },
-    // embedded：嵌在服务信息页日志弹窗中（隐藏自有顶部标题条，弹窗头负责标题/全屏/新标签页）
+    // embedded：嵌在服务信息页日志弹窗中（顶栏接管弹窗头部按钮：全屏/新标签页/关闭）
     embedded: { type: Boolean, default: false },
     // standalone：独立页面 /log-view 占满视口
     standalone: { type: Boolean, default: false },
+    // 弹窗全屏态（embedded 时由父组件传入）
+    fullscreen: { type: Boolean, default: false },
   },
+  emits: ['toggle-fullscreen', 'close'],
   data() {
     return {
       services: [],
@@ -47,6 +50,11 @@ const SvcLogWorkspace = {
     },
     activePane() {
       return this.panes.find(p => p.id === this.activePaneId) || this.panes[0] || null;
+    },
+    // 顶栏按钮操作的目标窗格：单屏=唯一窗格；分屏=当前焦点窗格（放大态=被放大窗格）
+    focusPane() {
+      if (this.mode === 'single') return this.singlePane;
+      return this.zoomPane || this.activePane;
     },
     zoomPane() {
       if (!this.zoomPaneId) return null;
@@ -289,13 +297,13 @@ const SvcLogWorkspace = {
       if (name) this.addPane(name);
     },
 
-    // ─── SSE 流（每窗格独立；切换服务/Pod 即重连，旧服务不保留积压） ──
+    // ─── SSE 流（每窗格独立 EventSource；切换服务/Pod 即重连，旧服务不保留积压） ──
     _clearPaneRuntime(pane) {
       const rt = this._rt[pane.id];
       if (!rt) return;
-      if (rt.unsub) {
-        try { rt.unsub(); } catch (e) { /* 忽略退订异常 */ }
-        rt.unsub = null;
+      if (rt.es) {
+        try { rt.es.close(); } catch (e) { /* 忽略关闭异常 */ }
+        rt.es = null;
       }
       if (rt.raf) { cancelAnimationFrame(rt.raf); rt.raf = null; }
       if (rt.drainTimer) { clearInterval(rt.drainTimer); rt.drainTimer = null; }
@@ -363,35 +371,46 @@ const SvcLogWorkspace = {
         pane.errorText = '该服务暂无运行中 Pod';
         return;
       }
-      const rt = { unsub: null, pending: [], raf: null, backlog: [], drainTimer: null };
+      const rt = { es: null, pending: [], raf: null, backlog: [], drainTimer: null };
       this._rt[pane.id] = rt;
       const self = this;
-      const topic = 'log:' + this.project + ':' + this.env + ':'
-        + pane.pod + ':' + (pane.service || '') + ':' + String(this.tail || 500);
-      rt.unsub = SseHub.subscribe(topic, {
-        onopen: () => {
-          if (self._rt[pane.id] !== rt) return;
-          pane.connecting = false;
-          pane.connected = true;
-          pane.ended = false;
-          pane.errorText = '';
-          // 连接（重）建：服务器会重放最近 tail 行，清空旧行避免重复
-          pane.lines = [];
-          rt.pending = [];
-          if (rt.raf) { cancelAnimationFrame(rt.raf); rt.raf = null; }
-        },
-        onmessage: (d) => {
-          if (self._rt[pane.id] !== rt) return;
-          if (d.error) { self._endPane(pane, '[错误] ' + d.error); return; }
-          if (d.end) { self._endPane(pane, '── 日志流结束（Pod 退出或重启）──'); return; }
-          if (d.line !== undefined) self._receiveLine(pane, rt, d.line);
-        },
-        onerror: () => {
-          if (self._rt[pane.id] !== rt) return;
-          pane.connected = false;
-          pane.connecting = false;
-        },
-      });
+      // 每个窗格各自独立的一条 EventSource：新增 / 切换 / 关闭某个窗格只动自己的连接，
+      // 不会像共享多路复用那样因 topic 集合变化而断开重连其他已开窗格
+      const token = localStorage.getItem('auth_token') || '';
+      const url = '/api/deploy/service-info/log/stream'
+        + '?project=' + encodeURIComponent(this.project)
+        + '&env=' + encodeURIComponent(this.env)
+        + '&pod=' + encodeURIComponent(pane.pod)
+        + '&service=' + encodeURIComponent(pane.service || '')
+        + '&tail=' + encodeURIComponent(String(this.tail || 500))
+        + '&token=' + encodeURIComponent(token);
+      const es = new EventSource(url);
+      rt.es = es;
+      es.onopen = () => {
+        if (self._rt[pane.id] !== rt) return;
+        pane.connecting = false;
+        pane.connected = true;
+        pane.ended = false;
+        pane.errorText = '';
+        // 连接（重）建：服务器会重放最近 tail 行，清空旧行避免重复
+        pane.lines = [];
+        rt.pending = [];
+        if (rt.raf) { cancelAnimationFrame(rt.raf); rt.raf = null; }
+      };
+      es.onmessage = (e) => {
+        if (self._rt[pane.id] !== rt) return;
+        let d;
+        try { d = JSON.parse(e.data); } catch (_) { return; }
+        if (!d) return;
+        if (d.error) { self._endPane(pane, '[错误] ' + d.error); return; }
+        if (d.end) { self._endPane(pane, '── 日志流结束（Pod 退出或重启）──'); return; }
+        if (d.line !== undefined) self._receiveLine(pane, rt, d.line);
+      };
+      es.onerror = () => {
+        if (self._rt[pane.id] !== rt) return;
+        pane.connected = false;
+        pane.connecting = false;
+      };
     },
     _receiveLine(pane, rt, text) {
       const line = { k: ++this._keySeq, t: text };
@@ -432,13 +451,13 @@ const SvcLogWorkspace = {
         this._scrollPaneBottom(pane);
       });
     },
-    // 仅关闭订阅与渲染定时器，保留积压区（流结束 / 积压满额时用）
+    // 仅关闭本窗格连接与渲染定时器，保留积压区（流结束 / 积压满额时用）
     _closePaneStreamOnly(pane) {
       const rt = this._rt[pane.id];
       if (!rt) return;
-      if (rt.unsub) {
-        try { rt.unsub(); } catch (e) { /* 忽略 */ }
-        rt.unsub = null;
+      if (rt.es) {
+        try { rt.es.close(); } catch (e) { /* 忽略 */ }
+        rt.es = null;
       }
       if (rt.raf) { cancelAnimationFrame(rt.raf); rt.raf = null; }
       if (rt.drainTimer) { clearInterval(rt.drainTimer); rt.drainTimer = null; }
@@ -662,6 +681,12 @@ const SvcLogWorkspace = {
       if (pane.paused || pane.searchWord || pane.reading || pane.backlogCount) return 'amber';
       return 'green';
     },
+    requestToggleFullscreen() {
+      this.$emit('toggle-fullscreen');
+    },
+    requestClose() {
+      this.$emit('close');
+    },
     openInNewTab() {
       const p = this.zoomPane || this.activePane || this.panes[0] || null;
       const params = new URLSearchParams({
@@ -677,12 +702,65 @@ const SvcLogWorkspace = {
   },
   template: `
   <div class="svc-log-ws" :class="{ 'lvws-standalone': standalone, 'lvws-embedded': embedded }">
-    <div class="lvws-top" v-if="!embedded">
-      <span class="lvws-title">运行日志</span>
-      <span class="lvws-crumb">项目 <b>[[ project ]]</b> · 环境 <b>[[ env ]]</b></span>
-      <span class="lvws-top-right">
-        <span class="lvws-note">切换服务即重连 SSE · 不做积压缓存</span>
-      </span>
+    <div class="lvws-topbar">
+      <div class="lvws-topbar-left">
+        <span class="lvws-title">运行日志</span>
+        <span class="lvws-sep"></span>
+        <span class="lvws-crumb">项目 <b>[[ project ]]</b> · 环境 <b>[[ env ]]</b></span>
+        <template v-if="mode === 'single' && singlePane">
+          <span class="lvws-pill">共 [[ singlePane.lines.length ]] 行</span>
+          <span class="lvws-status" :class="paneStatusClass(singlePane)">● [[ paneStatusText(singlePane) ]]</span>
+          <span v-if="singlePane.backlogCount" class="lvws-backlog"
+                title="点击回到底部并恢复实时渲染（会清空搜索）"
+                @click="jumpToLive(singlePane)">积压 [[ singlePane.backlogCount ]] 行 ⇩</span>
+        </template>
+        <template v-else-if="mode === 'single'">
+          <span class="lvws-pill">未选择服务</span>
+        </template>
+        <template v-else>
+          <span class="lvws-pill">已开 [[ panes.length ]] / 4</span>
+        </template>
+      </div>
+      <div class="lvws-topbar-right">
+        <div class="lvws-seg">
+          <button :class="{ on: mode === 'single' }" @click="setMode('single')">单屏</button>
+          <button :class="{ on: mode === 'multi' }" @click="setMode('multi')">⊞ 分屏</button>
+        </div>
+        <div class="lvws-seg lvws-layout-seg" v-if="mode === 'multi' && !zoomPane">
+          <button :class="{ on: multiLayout === 'grid' }" title="2×2 田字格展示" @click="multiLayout = 'grid'">田字格</button>
+          <button :class="{ on: multiLayout === 'columns' }" title="已开窗格横向并排、等分列宽" @click="multiLayout = 'columns'">列展开</button>
+        </div>
+        <template v-if="mode === 'single'">
+          <div class="lvws-search" v-if="singlePane">
+            <span class="ic">🔍</span>
+            <input ref="searchInput" v-model="singlePane.searchInput"
+                   placeholder="搜索（回车定位，Ctrl+F 聚焦）"
+                   @input="onSearchInput(singlePane, $event.target.value)"
+                   @keydown.enter="onSearchEnter(singlePane)">
+            <span v-if="singlePane.searchWord" class="lvws-hit">[[ searchHitText(singlePane) ]]</span>
+            <button v-if="singlePane.searchWord" class="lvws-mini" :disabled="!paneMatches(singlePane).length" @click="searchJump(singlePane, -1)">↑</button>
+            <button v-if="singlePane.searchWord" class="lvws-mini" :disabled="!paneMatches(singlePane).length" @click="searchJump(singlePane, 1)">↓</button>
+            <button v-if="singlePane.searchInput" class="lvws-mini" title="清空搜索" @click="clearSearch(singlePane)">✕</button>
+          </div>
+        </template>
+        <template v-else>
+          <select class="lvws-add-sel" v-if="!zoomPane" :disabled="panes.length >= 4" @change="onEmptySelect($event)">
+            <option value="">[[ panes.length >= 4 ? '已达 4 框上限' : '＋ 添加服务…' ]]</option>
+            <option v-for="svc in services" :key="svc.name" :value="svc.name" :disabled="isSvcOpen(svc.name)">[[ svc.name ]][[ isSvcOpen(svc.name) ? '（已开）' : '' ]]</option>
+          </select>
+        </template>
+        <template v-if="focusPane">
+          <button class="lvws-btn" :class="{ warning: focusPane.paused }" @click="togglePause(focusPane)">[[ focusPane.paused ? '▶ 恢复追踪' : '⏸ 暂停追踪' ]]</button>
+          <button class="lvws-btn" v-if="!focusPane.connected && !focusPane.connecting" @click="reconnectPane(focusPane)">重连</button>
+          <button class="lvws-btn" @click="clearPane(focusPane)">清屏</button>
+          <button class="lvws-btn" v-if="mode === 'multi'" @click="toggleZoom(focusPane)">[[ zoomPane ? '⤡ 还原' : '⤢ 放大' ]]</button>
+        </template>
+        <template v-if="embedded">
+          <button class="lvws-btn" @click="requestToggleFullscreen">[[ fullscreen ? '退出全屏' : '⛶ 全屏' ]]</button>
+          <button class="lvws-btn" @click="openInNewTab">↗ 新标签页</button>
+          <button class="lvws-btn lvws-close-btn" title="关闭" @click="requestClose">✕</button>
+        </template>
+      </div>
     </div>
     <div class="lvws-body">
       <aside class="lvws-sidebar">
@@ -711,85 +789,13 @@ const SvcLogWorkspace = {
       </aside>
 
       <main class="lvws-main">
-        <div class="lvws-toolbar">
-          <template v-if="mode === 'single' && singlePane">
-            <span class="lvws-active-svc">
-              <span class="lvws-dot" :class="paneStatusClass(singlePane)"></span>
-              <span class="lvws-active-name">[[ singlePane.service ]]</span>
-            </span>
-            <select v-if="singlePane.pods && singlePane.pods.length" class="lvws-pod-sel"
-                    :value="singlePane.pod" @change="onPodChange(singlePane, $event.target.value)">
-              <option v-for="p in singlePane.pods" :key="p.name" :value="p.name">[[ p.name ]][[ p.phase && p.phase !== 'Running' ? ' (' + p.phase + ')' : '' ]]</option>
-            </select>
-            <span class="lvws-pill">共 [[ singlePane.lines.length ]] 行</span>
-            <span class="lvws-status" :class="paneStatusClass(singlePane)">● [[ paneStatusText(singlePane) ]]</span>
-            <span v-if="singlePane.backlogCount" class="lvws-backlog"
-                  title="点击回到底部并恢复实时渲染（会清空搜索）"
-                  @click="jumpToLive(singlePane)">积压 [[ singlePane.backlogCount ]] 行 ⇩</span>
-          </template>
-          <template v-else-if="mode === 'single'">
-            <span class="lvws-active-svc">运行日志</span>
-            <span class="lvws-pill">未选择服务</span>
-          </template>
-          <template v-else>
-            <span class="lvws-active-svc">多服务分屏</span>
-            <span class="lvws-pill">已开 [[ panes.length ]] / 4</span>
-          </template>
-          <span class="lvws-spacer"></span>
-          <div class="lvws-seg">
-            <button :class="{ on: mode === 'single' }" @click="setMode('single')">单屏</button>
-            <button :class="{ on: mode === 'multi' }" @click="setMode('multi')">⊞ 分屏</button>
-          </div>
-          <div class="lvws-seg lvws-layout-seg" v-if="mode === 'multi' && !zoomPane">
-            <button :class="{ on: multiLayout === 'grid' }" title="2×2 田字格展示" @click="multiLayout = 'grid'">田字格</button>
-            <button :class="{ on: multiLayout === 'columns' }" title="已开窗格横向并排、等分列宽" @click="multiLayout = 'columns'">列展开</button>
-          </div>
-          <template v-if="mode === 'single'">
-            <div class="lvws-search" v-if="singlePane">
-              <span class="ic">🔍</span>
-              <input ref="searchInput" v-model="singlePane.searchInput"
-                     placeholder="搜索（回车定位，Ctrl+F 聚焦）"
-                     @input="onSearchInput(singlePane, $event.target.value)"
-                     @keydown.enter="onSearchEnter(singlePane)">
-              <span v-if="singlePane.searchWord" class="lvws-hit">[[ searchHitText(singlePane) ]]</span>
-              <button v-if="singlePane.searchWord" class="lvws-mini" :disabled="!paneMatches(singlePane).length" @click="searchJump(singlePane, -1)">↑</button>
-              <button v-if="singlePane.searchWord" class="lvws-mini" :disabled="!paneMatches(singlePane).length" @click="searchJump(singlePane, 1)">↓</button>
-              <button v-if="singlePane.searchInput" class="lvws-mini" title="清空搜索" @click="clearSearch(singlePane)">✕</button>
-            </div>
-            <button class="lvws-btn" :class="{ warning: singlePane.paused }" v-if="singlePane" @click="togglePause(singlePane)">[[ singlePane.paused ? '▶ 恢复追踪' : '⏸ 暂停追踪' ]]</button>
-            <button class="lvws-btn" v-if="singlePane && !singlePane.connected && !singlePane.connecting" @click="reconnectPane(singlePane)">重连</button>
-            <button class="lvws-btn" v-if="singlePane" @click="clearPane(singlePane)">清屏</button>
-          </template>
-          <template v-else>
-            <select class="lvws-pod-sel lvws-add-sel" :disabled="panes.length >= 4" @change="onEmptySelect($event)">
-              <option value="">[[ panes.length >= 4 ? '已达 4 框上限' : '＋ 添加服务…' ]]</option>
-              <option v-for="svc in services" :key="svc.name" :value="svc.name" :disabled="isSvcOpen(svc.name)">[[ svc.name ]][[ isSvcOpen(svc.name) ? '（已开）' : '' ]]</option>
-            </select>
-            <button class="lvws-btn" @click="toggleAllPause">[[ allPaused ? '▶ 全部恢复' : '⏸ 全部暂停' ]]</button>
-            <button class="lvws-btn" @click="clearAllPanes">全部清屏</button>
-          </template>
-        </div>
-
         <div class="lvws-content">
-          <!-- 单屏 / 分屏放大态 -->
+          <!-- 单屏 / 分屏放大态：内容区只显示服务名称条 + 日志 -->
           <template v-if="mode === 'single' || zoomPane">
             <div class="lvws-single-pane" v-for="pane in singleDisplayPanes" :key="pane.id">
-              <div class="lvws-pane-head" v-if="mode === 'multi'">
+              <div class="lvws-svc-bar">
                 <span class="lvws-dot" :class="paneStatusClass(pane)"></span>
-                <span class="lvws-pane-name">[[ pane.service ]]</span>
-                <select v-if="pane.pods && pane.pods.length" class="lvws-pod-sel sm"
-                        :value="pane.pod" @change="onPodChange(pane, $event.target.value)">
-                  <option v-for="p in pane.pods" :key="p.name" :value="p.name">[[ p.name ]][[ p.phase && p.phase !== 'Running' ? ' (' + p.phase + ')' : '' ]]</option>
-                </select>
-                <span class="sp"></span>
-                <span v-if="pane.backlogCount" class="lvws-backlog mini"
-                      title="点击回到底部并恢复实时渲染（会清空搜索）"
-                      @click="jumpToLive(pane)">积压 [[ pane.backlogCount ]] 行 ⇩</span>
-                <span class="lvws-status mini" :class="paneStatusClass(pane)">● [[ paneStatusText(pane) ]]</span>
-                <button class="lvws-pbtn" v-if="!pane.connected && !pane.connecting" title="重连" @click="reconnectPane(pane)">重连</button>
-                <button class="lvws-pbtn" @click="togglePause(pane)">[[ pane.paused ? '▶' : '⏸' ]]</button>
-                <button class="lvws-pbtn" @click="clearPane(pane)">清屏</button>
-                <button class="lvws-pbtn" @click="toggleZoom(pane)">⤡ 还原</button>
+                <span class="lvws-svc-title">[[ pane.service ]]</span>
               </div>
               <div class="lvws-term" :id="termId(pane)" @scroll="onPaneScroll(pane, $event)">
                 <div v-if="pane.connecting && !pane.lines.length" class="lvws-empty">正在连接日志流…</div>
@@ -808,23 +814,9 @@ const SvcLogWorkspace = {
             <div v-for="pane in panes" :key="pane.id"
                  class="lvws-pane" :class="{ focused: pane.id === activePaneId }"
                  @click="setActive(pane)">
-              <div class="lvws-pane-head">
+              <div class="lvws-svc-bar">
                 <span class="lvws-dot" :class="paneStatusClass(pane)"></span>
-                <span class="lvws-pane-name" :title="pane.service">[[ pane.service ]]</span>
-                <select v-if="pane.pods && pane.pods.length" class="lvws-pod-sel sm"
-                        :value="pane.pod" @change="onPodChange(pane, $event.target.value)" @click.stop>
-                  <option v-for="p in pane.pods" :key="p.name" :value="p.name">[[ p.name ]][[ p.phase && p.phase !== 'Running' ? ' (' + p.phase + ')' : '' ]]</option>
-                </select>
-                <span class="sp"></span>
-                <span v-if="pane.backlogCount" class="lvws-backlog mini"
-                      title="点击回到底部并恢复实时渲染（会清空搜索）"
-                      @click.stop="jumpToLive(pane)">积压 [[ pane.backlogCount ]] ⇩</span>
-                <span class="lvws-status mini" :class="paneStatusClass(pane)">● [[ paneStatusText(pane) ]]</span>
-                <button class="lvws-pbtn" v-if="!pane.connected && !pane.connecting" title="重连" @click.stop="reconnectPane(pane)">重连</button>
-                <button class="lvws-pbtn" title="暂停/恢复" @click.stop="togglePause(pane)">[[ pane.paused ? '▶' : '⏸' ]]</button>
-                <button class="lvws-pbtn" title="清屏" @click.stop="clearPane(pane)">清屏</button>
-                <button class="lvws-pbtn" title="放大" @click.stop="toggleZoom(pane)">⤢</button>
-                <button class="lvws-pbtn" title="关闭" @click.stop="closePane(pane)">✕</button>
+                <span class="lvws-svc-title" :title="pane.service">[[ pane.service ]]</span>
               </div>
               <div class="lvws-term" :id="termId(pane)" @scroll="onPaneScroll(pane, $event)">
                 <div v-if="pane.connecting && !pane.lines.length" class="lvws-empty">正在连接日志流…</div>

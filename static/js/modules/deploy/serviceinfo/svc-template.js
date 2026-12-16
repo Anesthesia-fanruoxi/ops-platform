@@ -359,23 +359,15 @@ window.SvcTemplate = `
     </div>
   </div>
 
-  <!-- 运行日志弹窗（左侧服务列表 + 单屏/多服务分屏；支持全屏，ESC 退出全屏） -->
+  <!-- 运行日志弹窗（左侧服务列表 + 单屏/多服务分屏；顶部统一栏含全屏/关闭） -->
   <el-dialog v-model="logVisible" width="86%" top="7vh" destroy-on-close
-             class="svc-log-dialog" :close-on-press-escape="false"
+             class="svc-log-dialog svc-log-ws-dialog" :close-on-press-escape="false" :show-close="false"
              :fullscreen="logFullscreen" :class="{ 'svc-log-fs': logFullscreen }" @close="onLogDialogClose">
-    <template #header>
-      <div class="svc-log-header">
-        <span class="svc-log-title">运行日志 - [[ logServiceName ]]</span>
-        <span v-if="logFullscreen" class="svc-log-fs-tip">按 ESC 退出全屏</span>
-        <span class="svc-log-header-tools">
-          <el-button size="small" @click="toggleLogFullscreen">[[ logFullscreen ? '退出全屏' : '⛶ 全屏' ]]</el-button>
-          <el-button size="small" @click="openLogInNewTab">↗ 新标签页</el-button>
-        </span>
-      </div>
-    </template>
     <svc-log-workspace ref="logWs" :key="logWsKey"
                        :project="selectedProject" :env="selectedEnv"
                        :initial-service="logServiceName" :initial-pod="logPod" :tail="logTail"
+                       :fullscreen="logFullscreen"
+                       @toggle-fullscreen="toggleLogFullscreen" @close="logVisible = false"
                        embedded></svc-log-workspace>
   </el-dialog>
 

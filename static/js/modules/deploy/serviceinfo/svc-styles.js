@@ -633,21 +633,26 @@
   border-radius: 8px; overflow: hidden;
 }
 .svc-log-ws.lvws-standalone { height: 100vh; width: 100%; border-radius: 0; }
-.svc-log-ws.lvws-embedded { height: 72vh; }
-.svc-log-dialog.svc-log-fs .svc-log-ws.lvws-embedded { height: calc(100vh - 108px); }
+.svc-log-ws.lvws-embedded { height: 78vh; border-radius: 0; }
+.svc-log-dialog.svc-log-fs .svc-log-ws.lvws-embedded { height: 100vh; }
+.svc-log-ws-dialog .el-dialog__header { display: none !important; }
+.svc-log-ws-dialog .el-dialog__body { padding: 0 !important; overflow: hidden; background: #0a2e3c !important; }
+.svc-log-ws-dialog.svc-log-fs { height: 100vh; margin: 0; max-width: none; }
 .svc-log-ws * { box-sizing: border-box; }
-.lvws-top {
-  flex: 0 0 auto; display: flex; align-items: center; gap: 12px;
-  padding: 10px 16px; border-bottom: 1px solid #1c4a5e; background: #0b3141;
+/* 顶部统一栏：标题/项目环境在左，全部按钮/搜索在右 */
+.lvws-topbar {
+  flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between;
+  gap: 8px 14px; padding: 8px 14px; border-bottom: 1px solid #1c4a5e; background: #0b3141;
+  flex-wrap: wrap; min-height: 46px;
 }
-.lvws-title { font-size: 14.5px; font-weight: 600; color: #cfe2e6; white-space: nowrap; }
+.lvws-topbar-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.lvws-topbar-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
+.lvws-title { font-size: 14.5px; font-weight: 700; color: #d6ebee; white-space: nowrap; }
+.lvws-sep { width: 1px; height: 15px; background: #24576b; flex: 0 0 auto; }
 .lvws-crumb { font-size: 12px; color: #6f94a0; white-space: nowrap; }
-.lvws-crumb b { color: #6cb6e8; font-weight: 500; }
-.lvws-top-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-.lvws-note {
-  font-size: 11.5px; color: #8fc6d4; background: rgba(58, 163, 184, .12);
-  border: 1px solid rgba(58, 163, 184, .35); border-radius: 20px; padding: 2px 10px; white-space: nowrap;
-}
+.lvws-crumb b { color: #6cb6e8; font-weight: 600; }
+.lvws-close-btn { padding: 4px 7px; color: #8fb6c1; }
+.lvws-close-btn:hover { background: rgba(245, 108, 108, .16); border-color: rgba(245, 108, 108, .5); color: #f28282; }
 .lvws-body { flex: 1 1 auto; min-height: 0; display: flex; }
 .lvws-sidebar {
   flex: 0 0 224px; width: 224px; background: #0d3545; border-right: 1px solid #1c4a5e;
@@ -711,13 +716,13 @@
   display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: #d4e6ea;
   font-weight: 600; white-space: nowrap;
 }
-.lvws-pod-sel {
-  background: #0f3a4c; border: 1px solid #1c4a5e; color: #b6d2d8; border-radius: 5px;
-  padding: 2px 6px; font-size: 11.5px; font-family: inherit; max-width: 190px; outline: none;
+.lvws-pod-sel, .lvws-add-sel {
+  background: #0f3a4c; border: 1px solid #1c4a5e; color: #b6d2d8; border-radius: 6px;
+  padding: 4px 7px; font-size: 11.5px; font-family: inherit; max-width: 150px; outline: none;
   cursor: pointer;
 }
 .lvws-pod-sel.sm { max-width: 150px; padding: 1px 4px; font-size: 11px; }
-.lvws-pod-sel option { background: #0d3545; color: #a8bcc0; }
+.lvws-pod-sel option, .lvws-add-sel option { background: #0d3545; color: #a8bcc0; }
 .lvws-pill {
   font-size: 11.5px; color: #6f94a0; background: rgba(168, 188, 192, .12);
   border-radius: 10px; padding: 2px 8px; white-space: nowrap;
@@ -777,6 +782,14 @@
   margin: 10px 12px 12px; border: 1px solid #1c4a5e; border-radius: 8px;
   overflow: hidden; background: #0a2e3c;
 }
+/* 内容区细服务名称条：只显示状态点 + 服务名（不显示 Pod 名/按钮/状态文字） */
+.lvws-svc-bar {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 7px; padding: 7px 14px;
+  background: #0b3141; border-bottom: 1px solid rgba(28, 74, 94, .7);
+  font-size: 12.5px; font-weight: 600; color: #d6ebee; letter-spacing: .2px; min-width: 0;
+}
+.lvws-svc-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lvws-pane .lvws-svc-bar { padding: 6px 10px; font-size: 12px; }
 .lvws-pane-grid {
   flex: 1 1 auto; min-height: 0; display: grid; gap: 8px; padding: 10px 12px 12px;
   grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; overflow: hidden;
@@ -793,6 +806,7 @@
 .lvws-pane {
   min-width: 0; min-height: 0; display: flex; flex-direction: column;
   border: 1px solid #1c4a5e; border-radius: 8px; overflow: hidden; background: #0a2e3c;
+  cursor: pointer;
 }
 .lvws-pane.focused { border-color: #2f7d96; box-shadow: 0 0 0 1px rgba(58, 163, 184, .45); }
 .lvws-pane-head {
