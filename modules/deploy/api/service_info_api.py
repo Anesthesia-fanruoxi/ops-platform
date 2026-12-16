@@ -25,6 +25,9 @@ from modules.deploy.api.shared import get_output_dir
 # Pod 日志 SSE 心跳间隔（秒）：无日志输出时按此周期写 SSE 注释帧，
 # 用来探测客户端是否已断开（断开后写失败 → 生成器退出 → 关闭 k8s 日志流，避免线程泄漏）
 _POD_LOG_HEARTBEAT_SECONDS = 20
+# 日志帧合批：每批最多 50 行或攒够 50ms 立即下发，避免逐行发 SSE 事件导致帧数过多
+_LOG_BATCH_LINES = 50
+_LOG_BATCH_FLUSH_SECONDS = 0.05
 
 def _env_base_path(project, env):
     """环境生成目录；不存在返回 ('', 错误响应)"""
@@ -259,9 +262,10 @@ def pod_log_frames(app_obj, namespace, pod, service, tail):
         with app_obj.app_context():
             history = read_pod_log(namespace, pod, tail_lines=tail, prefer_container=service)
             stream = stream_pod_log(namespace, pod, prefer_container=service)
-        # 历史回放
-        for line in history.splitlines():
-            yield {'line': line}
+        # 历史回放：按批下发（首屏 500 行不再拆成 500 个 SSE 事件）
+        history_lines = history.splitlines()
+        for i in range(0, len(history_lines), 500):
+            yield {'lines': history_lines[i:i + 500]}
 
         # 后台线程消费 follow 流：外层才能按时感知断开
         def _pump():
@@ -284,10 +288,30 @@ def pod_log_frames(app_obj, namespace, pod, service, tail):
         threading.Thread(target=_pump, daemon=True, name=f'podlog-{pod[:20]}').start()
 
         last_ping = time.time()
+        batch = []
+        batch_start = time.time()
         while True:
+            if batch:
+                wait = _LOG_BATCH_FLUSH_SECONDS - (time.time() - batch_start)
+                if wait <= 0:
+                    yield {'lines': batch}
+                    batch = []
+                    batch_start = time.time()
+                    last_ping = time.time()
+                    continue
+                timeout = min(1.0, wait)
+            else:
+                timeout = 1.0
             try:
-                item = q.get(timeout=1)
+                item = q.get(timeout=timeout)
             except queue.Empty:
+                if batch:
+                    # 静默未满一批：到点也要立刻下发，避免日志滞留
+                    yield {'lines': batch}
+                    batch = []
+                    batch_start = time.time()
+                    last_ping = time.time()
+                    continue
                 # 无日志可推：到点吐空转帧（外层转成 SSE 注释心跳或直接丢弃）
                 if time.time() - last_ping >= _POD_LOG_HEARTBEAT_SECONDS:
                     last_ping = time.time()
@@ -295,12 +319,24 @@ def pod_log_frames(app_obj, namespace, pod, service, tail):
                 continue
 
             if item is None:
+                if batch:
+                    yield {'lines': batch}
+                    batch = []
                 break
             if isinstance(item, Exception):
+                if batch:
+                    yield {'lines': batch}
+                    batch = []
                 yield {'error': str(item)}
                 return
-            yield {'line': item.decode('utf-8', errors='replace').rstrip('\n')}
+            if not batch:
+                batch_start = time.time()
+            batch.append(item.decode('utf-8', errors='replace').rstrip('\n'))
             last_ping = time.time()
+            if len(batch) >= _LOG_BATCH_LINES:
+                yield {'lines': batch}
+                batch = []
+                batch_start = time.time()
 
         yield {'end': True}
     except GeneratorExit:
@@ -343,6 +379,8 @@ def pod_log_stream():
                 if frame.get('ping'):
                     # 空转帧 → SSE 注释行（EventSource 不触发 onmessage，但保持连接活性）
                     yield ': ping\n\n'
+                elif 'lines' in frame:
+                    yield f'data: {json.dumps({"lines": frame["lines"]}, ensure_ascii=False)}\n\n'
                 elif 'line' in frame:
                     yield f'data: {json.dumps({"line": frame["line"]}, ensure_ascii=False)}\n\n'
                 elif 'error' in frame:

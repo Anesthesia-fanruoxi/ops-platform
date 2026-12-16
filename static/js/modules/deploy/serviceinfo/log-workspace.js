@@ -409,7 +409,8 @@ const SvcLogWorkspace = {
         if (!d) return;
         if (d.error) { self._endPane(pane, '[错误] ' + d.error); return; }
         if (d.end) { self._endPane(pane, '── 日志流结束（Pod 退出或重启）──'); return; }
-        if (d.line !== undefined) self._receiveLine(pane, rt, d.line);
+        if (Array.isArray(d.lines)) self._receiveLines(pane, rt, d.lines);
+        else if (d.line !== undefined) self._receiveLines(pane, rt, [d.line]);
       };
       es.onerror = () => {
         if (self._rt[pane.id] !== rt) return;
@@ -418,30 +419,44 @@ const SvcLogWorkspace = {
       };
     },
     _receiveLine(pane, rt, text) {
-      const line = { k: ++this._keySeq, t: text };
-      // 不渲染状态（手动暂停 / 搜索中 / 上滚阅读）→ 只进积压区
+      this._receiveLines(pane, rt, [text]);
+    },
+    // 服务端按批下发（lines 数组，每批最多 50 行或 50ms 一批），前端一次收一批再 RAF 合并渲染
+    _receiveLines(pane, rt, lines) {
+      if (!lines || !lines.length) return;
+      // 不渲染状态（搜索中 / 上滚阅读）→ 只进积压区
       if (this._paneBuffering(pane)) {
-        rt.backlog.push(line);
-        pane.backlogCount = rt.backlog.length;
-        if (pane.backlogCount >= SVC_LOG_BACKLOG_MAX && !pane.detached) {
-          // 积压满额：停止追踪，等用户重连（重连会重建并重新拉取内容）
-          this._closePaneStreamOnly(pane);
-          pane.connected = false;
-          pane.connecting = false;
-          pane.detached = true;
+        for (let i = 0; i < lines.length; i++) {
+          rt.backlog.push({ k: ++this._keySeq, t: lines[i] });
+          if (rt.backlog.length >= SVC_LOG_BACKLOG_MAX) {
+            pane.backlogCount = rt.backlog.length;
+            if (!pane.detached) {
+              // 积压满额：停止追踪，等用户重连（重连会重建并重新拉取内容）
+              this._closePaneStreamOnly(pane);
+              pane.connected = false;
+              pane.connecting = false;
+              pane.detached = true;
+            }
+            return;
+          }
         }
+        pane.backlogCount = rt.backlog.length;
         return;
       }
       if (rt.backlog.length) {
         // 还在吐积压：新行排队保序，避免插队导致日志顺序错乱
-        rt.backlog.push(line);
+        for (let i = 0; i < lines.length; i++) {
+          rt.backlog.push({ k: ++this._keySeq, t: lines[i] });
+        }
         if (rt.backlog.length > SVC_LOG_BACKLOG_HARD_MAX) {
           rt.backlog.splice(0, rt.backlog.length - SVC_LOG_BACKLOG_HARD_MAX);
         }
         pane.backlogCount = rt.backlog.length;
         return;
       }
-      rt.pending.push(line);
+      for (let i = 0; i < lines.length; i++) {
+        rt.pending.push({ k: ++this._keySeq, t: lines[i] });
+      }
       if (rt.raf) return;
       rt.raf = requestAnimationFrame(() => {
         rt.raf = null;
