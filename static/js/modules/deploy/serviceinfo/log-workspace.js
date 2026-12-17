@@ -734,6 +734,7 @@ const SvcLogWorkspace = {
           <button :class="{ on: mode === 'multi' && multiLayout === 'columns' }" @click="setView('columns')">列显示</button>
           <button :class="{ on: mode === 'multi' && multiLayout === 'grid' }" @click="setView('grid')">田字显示</button>
         </div>
+        <button v-if="panes.length" class="lvws-btn" title="清空所有窗格已显示日志（保留各窗格搜索/过滤条件）" @click="clearAllPanes">全部清屏</button>
         <button v-if="embedded" class="lvws-btn" @click="requestToggleFullscreen">[[ fullscreen ? '退出全屏' : '⛶ 全屏' ]]</button>
         <button v-if="embedded" class="lvws-btn" @click="openInNewTab">↗ 新标签页</button>
         <button v-if="embedded" class="lvws-btn lvws-close-btn" title="关闭" @click="requestClose">✕</button>
