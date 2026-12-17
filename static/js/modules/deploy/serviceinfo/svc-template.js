@@ -177,9 +177,14 @@ window.SvcTemplate = `
         <div v-else style="color:#909399;font-size:12px;padding:60px 0;text-align:center">
           前端构建固定 dist 产物
         </div>
-        <div v-if="buildType === 'backend'" style="display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:10px;border-top:1px dashed #ebeef5">
+        <div v-if="buildType === 'backend'" style="display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:10px;border-top:1px dashed #ebeef5;flex-wrap:wrap">
           <el-switch v-model="buildFixedIp" size="small" />
           <span style="color:#606266;font-size:13px">本次发版绑定固定IP出口</span>
+          <span style="display:inline-flex;align-items:center;gap:4px;padding:1px 6px 1px 8px;border:1px dashed #f3d19e;background:#fdf6ec;border-radius:4px;font-family:Consolas,monospace;font-size:12.5px;color:#b88230;line-height:1.6">
+            出口IP：121.199.65.103
+            <button type="button" title="复制固定出口IP" @click="copyText('121.199.65.103', '固定IP')"
+                    style="border:none;background:transparent;color:#409eff;cursor:pointer;font-size:12px;padding:0 3px;font-family:inherit">复制</button>
+          </span>
           <span style="color:#909399;font-size:11.5px">默认不绑定，仅本次生效</span>
         </div>
       </div>

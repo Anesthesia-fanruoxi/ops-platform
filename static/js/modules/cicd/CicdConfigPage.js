@@ -630,6 +630,11 @@ const CicdConfigPage = {
       </el-form-item>
       <el-form-item v-if="multiBuildHasBackend" label="固定IP">
         <el-switch v-model="multiBuildFixedIp" size="small" />
+        <span style="display:inline-flex;align-items:center;gap:4px;margin-left:8px;padding:1px 6px 1px 8px;border:1px dashed #f3d19e;background:#fdf6ec;border-radius:4px;font-family:Consolas,monospace;font-size:12.5px;color:#b88230;line-height:1.6">
+          出口IP：121.199.65.103
+          <button type="button" title="复制固定出口IP" @click="copyText('121.199.65.103')"
+                  style="border:none;background:transparent;color:#409eff;cursor:pointer;font-size:12px;padding:0 3px;font-family:inherit">复制</button>
+        </span>
         <span style="color:#909399;font-size:12px;margin-left:8px">本次发版绑定固定IP出口（默认不绑定，仅本次生效）</span>
       </el-form-item>
     </el-form>
@@ -686,6 +691,30 @@ const CicdConfigPage = {
 
   methods: {
     // ─── 通用 ─────────────────────────────────────────────
+    copyText(text, label) {
+      const str = String(text || '');
+      const done = () => ElementPlus.ElMessage.success((label || '内容') + ' 已复制');
+      const fallback = () => {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = str;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          done();
+        } catch (e) {
+          ElementPlus.ElMessage.warning('复制失败，请手动选择复制');
+        }
+      };
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(str).then(done).catch(fallback);
+      } else {
+        fallback();
+      }
+    },
     onTabChange(tab) {
       if (tab === 'templates') this.loadTemplates();
       else if (tab === 'credentials') this.loadCredentials();
