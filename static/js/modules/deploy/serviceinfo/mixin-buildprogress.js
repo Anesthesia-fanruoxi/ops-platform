@@ -4,6 +4,7 @@
 // ============================================================
 
 const SvcMixinBuildProgress = {
+  mixins: [BuildProgressMixin],
   data() {
     return {
       // 构建进度抽屉
@@ -123,6 +124,7 @@ const SvcMixinBuildProgress = {
     // 点击服务行打开该构建的步骤/日志抽屉，不再跳转独立页面。
     openBatchDrawer(batchId) {
       if (!batchId) return;
+      this.batchRequest = null;
       this.batchDrawerVisible = true;
       this.batchData = null;
       this.loadBatchDetail(batchId);
@@ -130,12 +132,21 @@ const SvcMixinBuildProgress = {
       this.batchTimer = setInterval(() => this.loadBatchDetail(batchId), 3000);
     },
     loadBatchDetail(batchId) {
-      if (!this.batchDrawerVisible) return;
+      if (!this.batchDrawerVisible || this.batchRequest) return;
+      const request = this.batchRequest = Symbol();
       this.batchLoading = this.batchData === null;
       ajax('GET', '/api/cicd/multi-templates/batches/' + batchId, null, (r) => {
+        if (this.buildPageClosed || !this.batchDrawerVisible || this.batchRequest !== request) return;
+        this.batchRequest = null;
         this.batchLoading = false;
         if (r.code !== 200 || !r.data) return;
         this.batchData = r.data;
+        for (const row of r.data.repos || []) {
+          if (['pending', 'running'].includes(row.status) && !this.trackedBuilds.has(row.build_id)) {
+            this.trackBuild({ ...row, id: row.build_id, batch_id: batchId });
+          }
+          this.finishTrackedBuild(row.build_id, row.status, row);
+        }
         // 批次终态：停止轮询并刷新环境最近构建摘要
         if (['success', 'failed', 'cancelled'].includes(r.data.status)) {
           this.stopBatchTimer();
@@ -160,65 +171,6 @@ const SvcMixinBuildProgress = {
       });
     },
     // ═══════════ 构建进度抽屉（与环境信息页一致） ═══════════
-    openProgressDrawer(build) {
-      this.bpBuild = build;
-      this.bpSteps = [];
-      this.resetBpLog();
-      this.bpLogMode = 'all';
-      this.bpDrawerVisible = true;
-      this.stopBpTimer();
-      this.bpNow = Date.now();
-      this.bpTimer = setInterval(() => { this.bpNow = Date.now(); }, 100);
-      this.connectBuildSteps();
-    },
-    connectBuildSteps() {
-      this.disconnectBpSteps();
-      const token = localStorage.getItem('auth_token') || '';
-      const url = '/api/cicd/builds/' + this.bpBuild.id + '/steps/stream?token=' + encodeURIComponent(token);
-      const es = new EventSource(url);
-      this.bpStepES = es;
-      es.onmessage = (evt) => {
-        const data = JSON.parse(evt.data);
-        this.bpSteps = data.steps || [];
-        if (!this.bpES) {
-          this.connectBuildLog('all');
-        }
-        const buildStatus = data.build_status;
-        if (buildStatus) {
-          const prevStatus = this.bpBuild.status;
-          this.bpBuild = Object.assign({}, this.bpBuild, { status: buildStatus });
-          // 构建终态但部署步骤可能仍在执行（Master 自动部署），不能立即断开；
-          // 等后端发 done 帧（构建终态 + 部署步骤终态）再断开步骤流
-          if (data.done) {
-            this.disconnectBpSteps();
-          }
-          if (['success', 'failed', 'cancelled'].includes(buildStatus)) {
-            if (prevStatus === 'running' || prevStatus === 'pending') {
-              this.loadEnvs();
-            }
-          }
-        }
-      };
-      es.onerror = () => {
-        es.close();
-        this.bpStepES = null;
-        this.fetchBuildSteps();
-      };
-    },
-    disconnectBpSteps() {
-      if (this.bpStepES) { this.bpStepES.close(); this.bpStepES = null; }
-    },
-    fetchBuildSteps() {
-      if (!this.bpBuild) return;
-      ajax('GET', '/api/cicd/builds/' + this.bpBuild.id + '/steps', null, (res) => {
-        if (res.code === 200 && res.data) {
-          this.bpSteps = res.data.steps || [];
-          if (res.data.build_status) {
-            this.bpBuild = Object.assign({}, this.bpBuild, { status: res.data.build_status });
-          }
-        }
-      });
-    },
     connectBuildLog(type) {
       // 始终只维持 1 条 all 模式 SSE；切换步骤只改本地视图，不重连
       this.disconnectBpLog();
@@ -357,6 +309,7 @@ const SvcMixinBuildProgress = {
           if (res.code === 200) {
             ElementPlus.ElMessage.success(res.msg || '已加入重跑队列');
             this.bpBuild = Object.assign({}, this.bpBuild, res.data || {}, { error_msg: '' });
+            this.trackBuild(this.bpBuild);
             this.resetBpLog();
             this.connectBuildSteps();
             this.connectBuildLog('all');

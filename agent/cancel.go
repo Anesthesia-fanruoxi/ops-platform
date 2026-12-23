@@ -23,11 +23,12 @@ type buildRunner struct {
 
 	mu     sync.Mutex
 	killed bool
+	done   chan struct{}
 	ops    map[*exec.Cmd]string // 正在运行的命令 -> 容器名（无容器为 ""）
 }
 
 func newBuildRunner(buildID int) *buildRunner {
-	return &buildRunner{buildID: buildID, ops: make(map[*exec.Cmd]string)}
+	return &buildRunner{buildID: buildID, done: make(chan struct{}), ops: make(map[*exec.Cmd]string)}
 }
 
 // register 登记运行中的命令（容器名可空）；若已取消则注册即终止
@@ -62,6 +63,7 @@ func (r *buildRunner) kill() {
 		return
 	}
 	r.killed = true
+	close(r.done)
 	ops := r.ops
 	r.ops = make(map[*exec.Cmd]string)
 	r.mu.Unlock()

@@ -1,4 +1,5 @@
 const ManagePage = {
+  mixins: [BuildProgressMixin],
   compilerOptions: { delimiters: ['[[', ']]'] },
   template: `
     <div class="card" style="display:flex;flex-direction:column;height:calc(100vh - 120px)">
@@ -1498,77 +1499,13 @@ const ManagePage = {
           this.buildDialogVisible = false;
           this.loadEnvs();
           this.openProgressDrawer(res.data);
+          if (res.data.status === 'failed') this.trackBuild(res.data);
         } else {
           ElementPlus.ElMessage.error(res.message || '触发失败');
         }
       }, () => { this.buildTriggering = false; });
     },
     // ─── 构建进度抽屉 ─────────────────────────────
-    openProgressDrawer(build) {
-      this.bpBuild = build;
-      this.bpSteps = [];
-      this.resetBpLog();
-      this.bpLogMode = 'all';
-      this.bpDrawerVisible = true;
-      // 启动实时计时器（每 100ms 更新 bpNow 触发步骤耗时重算）
-      this.stopBpTimer();
-      this.bpNow = Date.now();
-      this.bpTimer = setInterval(() => { this.bpNow = Date.now(); }, 100);
-      this.connectBuildSteps();
-    },
-    // SSE 订阅步骤变化（Agent 回调 → Master 推送，无需轮询）
-    connectBuildSteps() {
-      this.disconnectBpSteps();
-      const token = localStorage.getItem('auth_token') || '';
-      const url = '/api/cicd/builds/' + this.bpBuild.id + '/steps/stream?token=' + encodeURIComponent(token);
-      const es = new EventSource(url);
-      this.bpStepES = es;
-      es.onmessage = (evt) => {
-        const data = JSON.parse(evt.data);
-        this.bpSteps = data.steps || [];
-        // 始终只维持 1 条 all 模式 SSE；切换步骤只改本地视图，不重连
-        if (!this.bpES) {
-          this.connectBuildLog('all');
-        }
-        const buildStatus = data.build_status;
-        if (buildStatus) {
-          const prevStatus = this.bpBuild.status;
-          this.bpBuild = Object.assign({}, this.bpBuild, { status: buildStatus });
-          // 构建终态但部署步骤可能仍在执行（Master 自动部署），不能立即断开；
-          // 等后端发 done 帧（构建终态 + 部署步骤终态）再断开步骤流
-          if (data.done) {
-            this.disconnectBpSteps();
-          }
-          if (['success', 'failed', 'cancelled'].includes(buildStatus)) {
-            // 仅当构建从运行中转为终态时刷新环境表格（历史构建查看不触发）
-            if (prevStatus === 'running' || prevStatus === 'pending') {
-              this.loadEnvs();
-            }
-          }
-        }
-      };
-      es.onerror = () => {
-        es.close();
-        this.bpStepES = null;
-        // 连接异常降级：拉取一次步骤快照兜底
-        this.fetchBuildSteps();
-      };
-    },
-    disconnectBpSteps() {
-      if (this.bpStepES) { this.bpStepES.close(); this.bpStepES = null; }
-    },
-    // 一次性获取步骤快照（SSE 连接失败时兜底）
-    fetchBuildSteps() {
-      if (!this.bpBuild) return;
-      ajax('GET', '/api/cicd/builds/' + this.bpBuild.id + '/steps', null, (res) => {
-        if (res.code === 200 && res.data) {
-          this.bpSteps = res.data.steps || [];
-          if (res.data.build_status) {
-            this.bpBuild = Object.assign({}, this.bpBuild, { status: res.data.build_status });
-          }
-        }
-      });
-    },
     connectBuildLog(type) {
       // 始终只维持 1 条 all 模式 SSE；切换步骤只改本地视图，不重连
       this.disconnectBpLog();
@@ -1701,6 +1638,7 @@ const ManagePage = {
             ElementPlus.ElMessage.success(res.msg || '已加入重跑队列');
             // 用后端返回的真实状态刷新（重跑进入调度队列，可能为 pending 等待派发）
             this.bpBuild = Object.assign({}, this.bpBuild, res.data || {}, { error_msg: '' });
+            this.trackBuild(this.bpBuild);
             this.resetBpLog();
             // 重新拉取步骤 SSE 获取真实状态（首帧即重置后的快照）
             this.connectBuildSteps();

@@ -373,6 +373,9 @@ const SvcMixinQuickBuild = {
             this.loadServices();
             // 多仓发版：直接在服务信息页打开批次进度（每服务一行），不再跳独立页面
             if (res.data && res.data.batch_id) {
+              for (const row of res.data.builds || []) {
+                this.trackBuild({ ...row, id: row.build_id, batch_id: res.data.batch_id, branch: payload.branch });
+              }
               this.openBatchDrawer(res.data.batch_id);
             }
           } else {
@@ -400,6 +403,7 @@ const SvcMixinQuickBuild = {
       }, (res) => {
         this.buildTriggering = false;
         if (res.code === 200) {
+          this.trackBuild(res.data);
           ElementPlus.ElMessage.success('构建已触发');
           this.buildDialogVisible = false;
           this.loadEnvs();

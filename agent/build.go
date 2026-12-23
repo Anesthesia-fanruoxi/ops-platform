@@ -502,6 +502,36 @@ func logTaskSummary(task *BuildTask) {
 
 // ─── Step 1: Git Clone（Docker 容器化）────────────────────────────
 
+func cloneWithRetry(runner *buildRunner, logger *stepLogger, codeDir string, delay time.Duration, clone func() error) error {
+	const maxRetries = 3
+	for attempt := 0; ; attempt++ {
+		if runner.isKilled() {
+			return errBuildCancelled
+		}
+		err := clone()
+		if runner.isKilled() {
+			return errBuildCancelled
+		}
+		if err == nil || attempt == maxRetries {
+			return err
+		}
+		logger.log(fmt.Sprintf("[WARN] git clone 失败: %v，%s 后进行第 %d/%d 次重试", err, delay, attempt+1, maxRetries))
+		select {
+		case <-runner.done:
+			return errBuildCancelled
+		case <-time.After(delay):
+		}
+		delay *= 2
+		// 仅清理本次 clone 的工作目录，避免残留 .git 等文件阻止下一次克隆。
+		if err := os.RemoveAll(codeDir); err != nil {
+			return fmt.Errorf("清理代码目录失败: %w", err)
+		}
+		if err := os.MkdirAll(codeDir, 0755); err != nil {
+			return fmt.Errorf("重建代码目录失败: %w", err)
+		}
+	}
+}
+
 func execGitClone(runner *buildRunner, logger *stepLogger, task *BuildTask, codeDir string) error {
 	cloneURL := buildCloneURL(task)
 	gitImage := task.Steps.GitDockerImage
@@ -539,7 +569,9 @@ func execGitClone(runner *buildRunner, logger *stepLogger, task *BuildTask, code
 	// 日志脱敏：不输出内嵌凭据的 cloneURL
 	logger.log(fmt.Sprintf("  镜像: %s", gitImage))
 	logger.log(fmt.Sprintf("  拉取: %s (分支: %s)", maskGitURL(cloneURL), task.Branch))
-	if err := runner.runCmd(logger, codeDir, "docker", args...); err != nil {
+	if err := cloneWithRetry(runner, logger, codeDir, 2*time.Second, func() error {
+		return runner.runCmd(logger, codeDir, "docker", args...)
+	}); err != nil {
 		return err
 	}
 
