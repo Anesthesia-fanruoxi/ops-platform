@@ -90,7 +90,7 @@ window.SvcTemplate = `
   <!-- 工具栏下方整体内容框：卡片多时仅在框内滚动，工具栏/分割线始终可见 -->
   <div class="svc-main-scroll">
   <!-- 快捷部署弹窗（与环境信息页构建弹窗一致：分支/最近使用/服务范围/类型） -->
-  <el-dialog v-model="buildDialogVisible" :title="'构建' + (buildType === 'frontend' ? '前端' : '后端') + ' - ' + (selectedProject || '') + '-' + (selectedEnv || '')"
+  <el-dialog v-model="buildDialogVisible" :title="'构建' + (buildType === 'h5' ? 'H5' : (buildType === 'frontend' ? '前端' : '后端')) + ' - ' + (selectedProject || '') + '-' + (selectedEnv || '')"
              width="810px" top="10vh" class="build-dialog" :close-on-click-modal="false">
     <div class="build-two-col" :style="{ flexDirection: multiBuildMode ? 'row-reverse' : 'row' }">
       <!-- 左栏：分支 -->
@@ -100,6 +100,7 @@ window.SvcTemplate = `
           <el-radio-group v-model="buildType" size="small" @change="onDeployTypeChange">
             <el-radio-button value="backend">后端</el-radio-button>
             <el-radio-button value="frontend">前端</el-radio-button>
+            <el-radio-button value="h5">H5</el-radio-button>
           </el-radio-group>
         </div>
         <div v-if="multiBuildMode && !multiBranchReady" class="svc-col-empty" style="padding:60px 8px;text-align:center;line-height:1.8">
@@ -171,11 +172,11 @@ window.SvcTemplate = `
               ? '多仓前端：只查询第一个选中前端仓库的分支，其余沿用该分支；全部取消后重新选择会再次查询。'
               : '多仓：只查询第一个选中服务的仓库分支，后续选中的服务沿用该分支；全部取消后重新选择会再次查询。' ]]
           </div>
-          <div v-else-if="buildType === 'frontend'" style="color:#c0c4cc;font-size:11.5px;margin-top:8px">前端构建固定 dist 产物，发布到 Web 目录</div>
+          <div v-else-if="buildType === 'frontend' || buildType === 'h5'" style="color:#c0c4cc;font-size:11.5px;margin-top:8px">[[ buildType === 'h5' ? 'H5' : '前端' ]]构建固定 dist 产物，发布到 [[ buildType === 'h5' ? 'h5' : 'web' ]] 目录</div>
           <div v-else style="color:#c0c4cc;font-size:11.5px;margin-top:8px">仅对开启的服务执行产物收集 / Docker Build / Push，未开启的服务自动跳过</div>
         </template>
         <div v-else style="color:#909399;font-size:12px;padding:60px 0;text-align:center">
-          前端构建固定 dist 产物
+          [[ buildType === 'h5' ? 'H5' : '前端' ]]构建固定 dist 产物，发布到 [[ buildType === 'h5' ? 'h5' : 'web' ]] 目录
         </div>
         <div v-if="buildType === 'backend'" style="display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:10px;border-top:1px dashed #ebeef5;flex-wrap:wrap">
           <el-switch v-model="buildFixedIp" size="small" />
@@ -581,9 +582,20 @@ window.SvcTemplate = `
   <!-- 构建记录弹窗：单仓项目一行一条构建；多仓项目按批次展示，点批次看每个服务的进度 -->
   <el-dialog v-model="buildRecordsVisible" :title="(recordsMode === 'batches' ? '批次记录' : '构建记录') + ' - ' + (selectedProject || '') + '/' + (selectedEnv || '')" width="900px" top="8vh" class="build-records-dialog">
     <el-table v-if="recordsMode === 'batches'" :data="batchRecords" size="small" border stripe max-height="65vh" style="width:100%"
-              v-loading="buildRecordsLoading" highlight-current-row @row-click="onBatchRecordClick">
-      <el-table-column prop="batch_no" label="批次编号" width="190" />
-      <el-table-column prop="branch" label="分支" min-width="120" show-overflow-tooltip />
+              v-loading="buildRecordsLoading" highlight-current-row>
+      <el-table-column label="批次编号" width="190">
+        <template #default="s">
+          <span class="br-no" @click="onBatchRecordClick(s.row)">[[ s.row.batch_no ]]</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="分支" min-width="150">
+        <template #default="s">
+          <span class="br-branch">
+            <span class="br-branch-name" :title="s.row.branch">[[ s.row.branch || '-' ]]</span>
+            <button v-if="s.row.branch" type="button" class="br-copy-btn" title="复制分支" @click.stop="copyText(s.row.branch, '分支')">复制</button>
+          </span>
+        </template>
+      </el-table-column>
       <el-table-column label="服务" width="60" align="center"><template #default="s">[[ s.row.total_services ]]</template></el-table-column>
       <el-table-column label="状态" width="80" align="center">
         <template #default="s">
@@ -601,11 +613,22 @@ window.SvcTemplate = `
       <el-table-column prop="created_at" label="创建时间" width="160" />
     </el-table>
     <el-table v-else :data="buildRecords" size="small" border stripe max-height="65vh" style="width:100%"
-              v-loading="buildRecordsLoading" highlight-current-row @row-click="onBuildRecordClick">
-      <el-table-column prop="build_no" label="编号" width="170" />
-      <el-table-column prop="branch" label="分支" min-width="130" show-overflow-tooltip />
+              v-loading="buildRecordsLoading" highlight-current-row>
+      <el-table-column label="编号" width="180">
+        <template #default="s">
+          <span class="br-no" @click="onBuildRecordClick(s.row)">[[ s.row.build_no ]]</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="分支" min-width="150">
+        <template #default="s">
+          <span class="br-branch">
+            <span class="br-branch-name" :title="s.row.branch">[[ s.row.branch || '-' ]]</span>
+            <button v-if="s.row.branch" type="button" class="br-copy-btn" title="复制分支" @click.stop="copyText(s.row.branch, '分支')">复制</button>
+          </span>
+        </template>
+      </el-table-column>
       <el-table-column label="类型" width="70" align="center">
-        <template #default="s">[[ s.row.project_type === 'frontend' ? '前端' : '后端' ]]</template>
+        <template #default="s">[[ s.row.project_type === 'h5' ? 'H5' : (s.row.project_type === 'frontend' ? '前端' : '后端') ]]</template>
       </el-table-column>
       <el-table-column label="状态" width="80" align="center">
         <template #default="s">

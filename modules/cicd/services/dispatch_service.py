@@ -57,7 +57,7 @@ def _frontend_web_dir(build, agent):
     单仓前端沿用 web；多仓前端按仓库行配置的 publish_dir（默认仓库名），避免多个前端互相覆盖。
     后端或未配置挂载根返回空（Agent 跳过发布步骤）。
     """
-    if build.project_type != 'frontend':
+    if not build_service.is_static_frontend(build.project_type):
         return ''
     mount_root = (agent.frontend_mount_dir or '').strip().rstrip('/')
     if not mount_root:
@@ -71,7 +71,7 @@ def _frontend_web_dir(build, agent):
     except Exception:
         sub = ''
     if not sub:
-        sub = 'web'
+        sub = 'h5' if build.project_type == 'h5' else 'web'
     proj = build.project.name if build.project else ''
     envn = build.environment.name if build.environment else ''
     return f'{mount_root}/{proj}/{envn}/{sub}'
@@ -140,7 +140,8 @@ def assemble_task(build, agent):
         'project_env': build_service.get_build_work_subdir(build),
         # 镜像命名空间：{项目}-{环境}（不含 type），镜像路径 = {harbor}/{namespace}/{服务}:{tag}
         'image_namespace': build_service.get_build_image_namespace(build),
-        'project_type': build.project_type,
+        # Agent 只识别 frontend/backend；H5 走前端流水线，发布目录由 web_dir 区分
+        'project_type': 'frontend' if build_service.is_static_frontend(build.project_type) else (build.project_type or 'backend'),
         'language': build.language or '',
         'branch': build.branch,
         'steps': {

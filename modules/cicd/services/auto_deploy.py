@@ -90,11 +90,11 @@ def _run(app, build_id):
 
 def auto_deploy_build(build):
     """对成功的构建执行自动部署：改远程 YAML 镜像 tag + kubectl apply"""
-    from modules.cicd.services.build_service import is_test_build
-    if is_test_build(build):
+    from modules.cicd.services import build_service
+    if build_service.is_test_build(build):
         logger.info(f'[AutoDeploy] 构建#{build.id} 为测试构建，跳过自动部署')
         from modules.cicd.services.build_service import update_deploy_step, update_step_by_key
-        if (build.project_type or 'backend') == 'frontend':
+        if build_service.is_static_frontend(build.project_type):
             update_step_by_key(build.build_no, 'publish', 'skipped', '测试构建只验证打包，未执行发布')
         else:
             update_step_by_key(build.build_no, 'docker_push', 'skipped', '测试构建不推送镜像：推送依赖环境命名空间')
@@ -166,14 +166,14 @@ def auto_deploy_build(build):
         else:
             update_deploy_step(build.build_no, 'success')
             # 前端无「部署」步骤（发布到 Web 目录即完成），卡片按发布结果展示
-            notify(None if build.project_type == 'frontend' else 'success')
+            notify(None if build_service.is_static_frontend(build.project_type) else 'success')
 
     log('INFO', f'开始自动部署：环境={env_full} tag={new_tag} 范围={"全部" if is_full else "部分"} 服务={target} '
                 f'固定IP出口={"是" if fixed_ip else "否"}')
 
-    if build.project_type == 'frontend':
-        # 前端无 Deployment：dist 已由 Agent 发布到 Web 目录，这里只补发版通知
-        log('INFO', '前端构建：dist 已发布到 Web 目录，跳过 K8s 部署')
+    if build_service.is_static_frontend(build.project_type):
+        # 前端/H5 无 Deployment：dist 已由 Agent 发布到对应静态目录，这里只补发版通知
+        log('INFO', '前端构建：dist 已发布到静态目录，跳过 K8s 部署')
         notify(None)
         return
 

@@ -47,7 +47,7 @@ const DashboardPage = {
             <span class="dash-build-pname">[[ b.project_name || '-' ]]</span>
             <span class="dash-build-env">[[ b.environment_name || '-' ]]</span>
             <span class="dash-build-branch">[[ b.branch ]]</span>
-            <span class="dash-build-type">[[ b.project_type === 'frontend' ? '前端' : '后端' ]]</span>
+            <span class="dash-build-type">[[ b.project_type === 'h5' ? 'H5' : (b.project_type === 'frontend' ? '前端' : '后端') ]]</span>
             <span class="dash-build-status" :class="'bs-' + b.status">[[ statusText(b.status) ]]</span>
             <span class="dash-build-time">[[ b.created_at ]]</span>
           </div>

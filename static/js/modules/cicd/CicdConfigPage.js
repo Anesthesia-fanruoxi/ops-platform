@@ -215,6 +215,7 @@ const CicdConfigPage = {
         <el-radio-group v-model="tplForm.project_type" @change="onTplTypeChange">
           <el-radio label="backend">后端</el-radio>
           <el-radio label="frontend">前端</el-radio>
+          <el-radio label="h5">H5</el-radio>
         </el-radio-group>
         <span v-if="tplReadonly" style="font-size:12px;color:#909399;margin-left:8px">可切换查看不同类型的配置</span>
       </el-form-item>
@@ -255,7 +256,7 @@ const CicdConfigPage = {
         产物配置
         <div class="cicd-section-hint">
           <template v-if="tplForm.project_type==='backend'">每个服务目录对应一个微服务，收集 服务目录/产物目录 到 product 下并并发构建镜像；产物目录支持 | 分隔多候选按序探测、* 通配（如 target/pkg | target/*.jar）</template>
-          <template v-else>前端项目固定收集 dist 目录作为产物</template>
+          <template v-else>[[ tplForm.project_type === 'h5' ? 'H5' : '前端' ]]固定收集 dist 目录作为产物，发布到 [[ tplForm.project_type === 'h5' ? 'h5' : 'web' ]]</template>
         </div>
       </div>
       <template v-if="tplForm.project_type==='backend'">
@@ -268,7 +269,7 @@ const CicdConfigPage = {
         </el-form-item>
       </template>
       <template v-else>
-        <el-form-item label-width="0"><el-alert type="success" :closable="false" show-icon title="前端项目固定收集 dist 目录作为产物" /></el-form-item>
+        <el-form-item label-width="0"><el-alert type="success" :closable="false" show-icon :title="(tplForm.project_type === 'h5' ? 'H5' : '前端') + '固定收集 dist 目录作为产物，发布到 ' + (tplForm.project_type === 'h5' ? 'h5' : 'web')" /></el-form-item>
       </template>
 
       <template v-if="tplForm.project_type==='backend'">
@@ -666,6 +667,7 @@ const CicdConfigPage = {
         <el-radio-group v-model="tbProjectType" @change="onTestBuildTypeChange">
           <el-radio label="backend">后端</el-radio>
           <el-radio label="frontend">前端</el-radio>
+          <el-radio label="h5">H5</el-radio>
         </el-radio-group>
       </el-form-item>
       <el-form-item label="分支" required>
@@ -679,7 +681,7 @@ const CicdConfigPage = {
     <el-table :data="tbHistory" v-loading="tbHistoryLoading" size="small" max-height="220" empty-text="暂无测试构建">
       <el-table-column prop="build_no" label="编号" min-width="150" />
       <el-table-column prop="project_type" label="类型" width="80">
-        <template #default="scope">[[ scope.row.project_type === 'frontend' ? '前端' : '后端' ]]</template>
+        <template #default="scope">[[ scope.row.project_type === 'h5' ? 'H5' : (scope.row.project_type === 'frontend' ? '前端' : '后端') ]]</template>
       </el-table-column>
       <el-table-column prop="branch" label="分支" min-width="100" />
       <el-table-column prop="status" label="状态" width="90">
@@ -857,6 +859,7 @@ const CicdConfigPage = {
       return {
         backend: { language: 'java', git_docker_image: '', git_url: '', git_credential_id: null, build_docker_image: '', build_command: '', artifact_dirs: '', artifact_dir: '', dockerfile_template_id: null, notify_enabled: false, notify_webhook_url: '', notify_webhook_secret: '' },
         frontend: { language: 'vue', git_docker_image: '', git_url: '', git_credential_id: null, build_docker_image: '', build_command: '', artifact_dirs: '', artifact_dir: '', dockerfile_template_id: null, notify_enabled: false, notify_webhook_url: '', notify_webhook_secret: '' },
+        h5: { language: 'vue', git_docker_image: '', git_url: '', git_credential_id: null, build_docker_image: '', build_command: '', artifact_dirs: '', artifact_dir: '', dockerfile_template_id: null, notify_enabled: false, notify_webhook_url: '', notify_webhook_secret: '' },
       };
     },
     normalizeConfigs(cfg) {
@@ -864,6 +867,7 @@ const CicdConfigPage = {
       if (cfg && typeof cfg === 'object') {
         d.backend = { ...d.backend, ...(cfg.backend || {}) };
         d.frontend = { ...d.frontend, ...(cfg.frontend || {}) };
+        d.h5 = { ...d.h5, ...(cfg.h5 || {}) };
       }
       return d;
     },

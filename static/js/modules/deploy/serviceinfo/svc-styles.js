@@ -322,9 +322,17 @@
   transition: box-shadow .15s;
 }
 .svc-toolbar-lastbuild:hover { box-shadow: 0 0 0 3px rgba(64, 158, 255, 0.15); }
-/* 构建记录弹窗：行可点击 */
-.build-records-dialog .el-table__row { cursor: pointer; transition: background .15s; }
-.build-records-dialog .el-table__row:hover { background: #ecf5ff !important; }
+/* 构建记录弹窗：仅编号可点进日志，分支旁提供一键复制 */
+.build-records-dialog .el-table__row { transition: background .15s; }
+.build-records-dialog .br-no { color: #409eff; cursor: pointer; font-family: Consolas, Menlo, monospace; }
+.build-records-dialog .br-no:hover { text-decoration: underline; }
+.build-records-dialog .br-branch { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
+.build-records-dialog .br-branch-name { font-family: Consolas, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.build-records-dialog .br-copy-btn {
+  flex-shrink: 0; border: none; background: transparent; color: #409eff;
+  cursor: pointer; font-size: 12px; padding: 0 2px; font-family: inherit; line-height: 1.4;
+}
+.build-records-dialog .br-copy-btn:hover { color: #66b1ff; }
 .svc-lb-label { color: #909399; flex-shrink: 0; }
 .svc-lb-user { color: #303133; font-weight: 500; }
 .svc-lb-branch { color: #409eff; font-family: monospace; }

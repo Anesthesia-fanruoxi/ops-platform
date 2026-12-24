@@ -18,6 +18,7 @@ const ManagePage = {
           <el-radio-group v-if="!showDeleted" v-model="buildViewType" size="small">
             <el-radio-button label="backend">后端</el-radio-button>
             <el-radio-button label="frontend">前端</el-radio-button>
+            <el-radio-button label="h5">H5</el-radio-button>
           </el-radio-group>
           <el-radio-group v-model="showDeleted" size="small" @change="onTabChange">
             <el-radio-button :label="false">运行中 ([[ runningCount ]])</el-radio-button>
@@ -224,7 +225,7 @@ const ManagePage = {
     </el-dialog>
 
     <!-- 构建弹窗：两栏对称（左分支 / 右构建范围），与服务信息页快捷部署一致 -->
-    <el-dialog v-model="buildDialogVisible" :title="'构建' + (buildType === 'frontend' ? '前端' : '后端') + ' - ' + (buildEnv?.project || '') + '-' + (buildEnv?.environment || '')"
+    <el-dialog v-model="buildDialogVisible" :title="'构建' + buildTypeLabel(buildType) + ' - ' + (buildEnv?.project || '') + '-' + (buildEnv?.environment || '')"
                width="810px" top="10vh" class="build-dialog" :close-on-click-modal="false">
       <div class="build-two-col" :style="{ flexDirection: multiBuildMode ? 'row-reverse' : 'row' }">
         <!-- 左栏：分支（多仓模式下视觉上在右侧） -->
@@ -234,6 +235,7 @@ const ManagePage = {
             <el-radio-group v-model="buildType" size="small" @change="onDeployTypeChange">
               <el-radio-button value="backend">后端</el-radio-button>
               <el-radio-button value="frontend">前端</el-radio-button>
+              <el-radio-button value="h5">H5</el-radio-button>
             </el-radio-group>
           </div>
           <div v-if="multiBuildMode && !multiBranchReady" class="svc-col-empty" style="padding:60px 8px;text-align:center;line-height:1.8">
@@ -304,11 +306,11 @@ const ManagePage = {
                 ? '多仓前端：只查询第一个选中前端仓库的分支，其余沿用该分支；全部取消后重新选择会再次查询。'
                 : '多仓：只查询第一个选中服务的仓库分支，后续选中的服务沿用该分支；全部取消后重新选择会再次查询。' ]]
             </div>
-            <div v-else-if="buildType === 'frontend'" style="color:#c0c4cc;font-size:11.5px;margin-top:8px">前端构建固定 dist 产物，无服务范围选择</div>
+            <div v-else-if="isStaticBuildType(buildType)" style="color:#c0c4cc;font-size:11.5px;margin-top:8px">[[ buildTypeLabel(buildType) ]]构建固定 dist 产物，发布到 [[ buildType === 'h5' ? 'h5' : 'web' ]] 目录</div>
             <div v-else style="color:#c0c4cc;font-size:11.5px;margin-top:8px">仅对开启的服务执行产物收集 / Docker Build / Push，未开启的服务自动跳过</div>
           </template>
           <div v-else style="color:#909399;font-size:12px;padding:60px 0;text-align:center">
-            前端构建固定 dist 产物，无服务范围选择
+            [[ buildTypeLabel(buildType) ]]构建固定 dist 产物，发布到 [[ buildType === 'h5' ? 'h5' : 'web' ]] 目录
           </div>
           <div v-if="buildType === 'backend'" style="display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:10px;border-top:1px dashed #ebeef5;flex-wrap:wrap">
             <el-switch v-model="buildFixedIp" size="small" />
@@ -428,6 +430,29 @@ const ManagePage = {
               </el-table-column>
             </el-table>
             <el-empty v-else description="暂无数据" :image-size="60" />
+          </el-tab-pane>
+
+          <el-tab-pane label="H5构建记录" name="builds_h5">
+            <el-table v-if="envBuilds.length" :data="envBuilds" stripe border size="small">
+              <el-table-column prop="build_no" label="编号" width="170" />
+              <el-table-column prop="branch" label="分支" width="120" show-overflow-tooltip />
+              <el-table-column label="状态" width="80" align="center">
+                <template #default="s">
+                  <el-tag :type="buildStatusType(s.row.status)" size="small">[[ buildStatusText(s.row.status) ]]</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="triggered_by" label="执行人" width="80" align="center" />
+              <el-table-column label="耗时" width="70" align="center">
+                <template #default="s">[[ s.row.duration ? Math.round(s.row.duration) + 's' : '-' ]]</template>
+              </el-table-column>
+              <el-table-column prop="created_at" label="创建时间" width="155" />
+              <el-table-column label="操作" width="80" align="center">
+                <template #default="s">
+                  <el-button type="primary" size="small" link @click="viewBuildLog(s.row)">日志</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+            <el-empty v-else description="暂无H5构建记录" :image-size="60" />
           </el-tab-pane>
 
           <el-tab-pane label="前端构建记录" name="builds_frontend">
@@ -1134,7 +1159,7 @@ const ManagePage = {
             if (!nb) return;  // 无构建/环境已删除：保持现状
             // 有变化才写回，避免每帧触发无意义重渲染
             if (JSON.stringify(row.builds || {}) === JSON.stringify(nb)) return;
-            row.builds = { backend: nb.backend, frontend: nb.frontend };
+            row.builds = { backend: nb.backend, frontend: nb.frontend, h5: nb.h5 };
             row.last_build = nb.backend || row.last_build;  // 兼容旧引用（构建弹窗记忆分支）
           });
         },
@@ -1177,6 +1202,16 @@ const ManagePage = {
       const map = { success: '成功', failed: '失败', running: '运行中', pending: '等待', cancelled: '已取消' };
       return map[status] || status;
     },
+    isStaticBuildType(type) {
+      const t = type || this.buildType;
+      return t === 'frontend' || t === 'h5';
+    },
+    buildTypeLabel(type) {
+      const t = type || this.buildType;
+      if (t === 'h5') return 'H5';
+      if (t === 'frontend') return '前端';
+      return '后端';
+    },
     // ─── 构建弹窗配置记忆（localStorage 按环境区分） ───────
     _buildPrefKey(envId) {
       return 'cicd_build_pref_' + envId;
@@ -1205,7 +1240,7 @@ const ManagePage = {
     },
     // 点击构建：先校验该类型模板配置并预取分支，成功后才弹出分支选择框（避免未配置时弹窗一闪而过）
     openBuildDialog(row, type) {
-      this.buildType = (type === 'frontend') ? 'frontend' : 'backend';
+      this.buildType = (type === 'frontend' || type === 'h5') ? type : 'backend';
       this.buildEnv = row;
       if (!row.project_id) { ElementPlus.ElMessage.warning('缺少项目信息'); return; }
 
@@ -1778,8 +1813,8 @@ const ManagePage = {
       }, () => { this.selectDirsSaving = false; });
     },
     onDetailTabChange(tab) {
-      if (tab === 'builds_frontend' || tab === 'builds_backend') {
-        this.detailBuildType = (tab === 'builds_frontend') ? 'frontend' : 'backend';
+      if (tab === 'builds_frontend' || tab === 'builds_backend' || tab === 'builds_h5') {
+        this.detailBuildType = tab === 'builds_frontend' ? 'frontend' : (tab === 'builds_h5' ? 'h5' : 'backend');
         if (this._detailEnvId) this.loadEnvBuilds(this._detailEnvId);
       }
     }

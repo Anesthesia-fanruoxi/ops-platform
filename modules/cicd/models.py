@@ -182,6 +182,7 @@ class CicdFlowTemplate(db.Model):
         return {
             'backend': {**defaults, **(cfg.get('backend') or {})},
             'frontend': {**defaults, **(cfg.get('frontend') or {})},
+            'h5': {**defaults, **(cfg.get('h5') or {})},
         }
 
 

@@ -25,6 +25,25 @@ _build_json_lock = threading.RLock()
 # 不能用 test：真实环境名常见就是 test，镜像命名空间/工作目录会撞车
 TEST_ENV_LABEL = 'testbuild'
 
+# 静态前端：管理端 frontend 与投放页 h5 共用同一套 clone/编译/收集/发布流水线
+STATIC_FRONTEND_TYPES = ('frontend', 'h5')
+BUILD_TYPES = ('backend', 'frontend', 'h5')
+
+
+def is_static_frontend(project_type):
+    """是否为静态前端构建（管理端或 H5）。"""
+    return (project_type or '') in STATIC_FRONTEND_TYPES
+
+
+def normalize_build_type(project_type, default='backend'):
+    """归一化构建类型；非法值回落到 default。"""
+    return project_type if project_type in BUILD_TYPES else default
+
+
+def build_type_name(project_type):
+    """构建类型中文名，用于报错提示。"""
+    return {'frontend': '前端', 'h5': 'H5', 'backend': '后端'}.get(project_type or '', '后端')
+
 
 def is_test_build(build):
     """测试构建：不绑定环境，只验证模板打包，不推镜像、不部署。"""
@@ -97,7 +116,7 @@ MASTER_STEP_KEYS = ('deploy', 'notify')
 
 def get_build_steps_def(project_type):
     """根据项目类型获取步骤定义"""
-    if project_type == 'frontend':
+    if is_static_frontend(project_type):
         return FRONTEND_STEPS
     return BACKEND_STEPS
 
@@ -112,7 +131,7 @@ def trigger_build(project_id, environment_id, branch, triggered_by, services=Non
     """
     触发构建：从项目大模板快照配置，创建 pending Build 记录。
     services: 选中的服务 basename 列表，空/None = 构建全部服务。
-    project_type: backend / frontend —— 从模板 configs 取对应类型的配置（语言/Git/编译/产物）。
+    project_type: backend / frontend / h5 —— 从模板 configs 取对应类型的配置（语言/Git/编译/产物）。
     multi_item_id: 非空时走多仓库模板分支（独立逻辑，不经过下面的单仓代码）。
     fixed_ip: 本次发版是否绑定固定出口IP（默认 False，仅本次构建生效）。
     test_build: True 时不绑定环境，只跑打包，成功后跳过推送和部署。
@@ -144,12 +163,12 @@ def trigger_build(project_id, environment_id, branch, triggered_by, services=Non
     if not template:
         return None, '该项目未配置 CI/CD 流程模板'
 
-    project_type = project_type if project_type in ('backend', 'frontend') else 'backend'
+    project_type = normalize_build_type(project_type)
     cfg = template.configs_dict().get(project_type) or {}
     language = cfg.get('language') or ''
     git_url = cfg.get('git_url') or ''
     if not git_url:
-        type_name = '前端' if project_type == 'frontend' else '后端'
+        type_name = build_type_name(project_type)
         return None, f'模板未配置{type_name}的 Git 地址，请先在「流程模板」中完善{type_name}配置'
     git_credential_id = cfg.get('git_credential_id')
     build_docker_image = cfg.get('build_docker_image') or ''
@@ -158,8 +177,8 @@ def trigger_build(project_id, environment_id, branch, triggered_by, services=Non
     artifact_dir = cfg.get('artifact_dir') or ''
     dockerfile_template_id = cfg.get('dockerfile_template_id')
     image_name = cfg.get('image_name') or ''  # 模板冗余列已删除，从 configs 取（无则空，Agent 端有兜底）
-    # 前端产物固定 dist；后端按行解析服务目录
-    if project_type == 'frontend':
+    # 前端/H5 产物固定 dist；后端按行解析服务目录
+    if is_static_frontend(project_type):
         artifact_dir_list = ['dist']
     else:
         artifact_dir_list = [line.strip() for line in artifact_dirs_raw.splitlines() if line.strip()]
@@ -201,6 +220,7 @@ def trigger_build(project_id, environment_id, branch, triggered_by, services=Non
         'image_name': image_name,
         'image_tag': image_tag,
         'project_type': project_type,
+        'publish_dir': 'h5' if project_type == 'h5' else ((cfg.get('publish_dir') or 'web') if is_static_frontend(project_type) else ''),
         'test_build': test_build,
         'skip_push': test_build,  # 推送依赖环境对应的 Harbor 命名空间，测试构建不推
     }
@@ -451,7 +471,7 @@ def complete_build(build_id, status, image_digest='', error=''):
         update_deploy_step(build.build_no, 'skipped', '构建已取消，未执行部署')
     elif status == 'success' and is_test_build(build):
         skip_reason = '测试构建只验证打包，未执行部署'
-        if (build.project_type or 'backend') == 'frontend':
+        if is_static_frontend(build.project_type):
             update_step_by_key(build.build_no, 'publish', 'skipped', '测试构建不发布到环境 Web 目录')
         else:
             update_step_by_key(build.build_no, 'docker_push', 'skipped', '测试构建不推送镜像：推送依赖环境命名空间')

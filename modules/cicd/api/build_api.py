@@ -30,7 +30,7 @@ def list_builds():
         q = q.filter(Build.environment_id.is_(None))
     if status:
         q = q.filter_by(status=status)
-    if project_type in ('backend', 'frontend'):
+    if project_type in ('backend', 'frontend', 'h5'):
         q = q.filter_by(project_type=project_type)
     builds = q.order_by(Build.created_at.desc()).limit(100).all()
     return success_response([b.to_dict() for b in builds])
@@ -44,7 +44,7 @@ def trigger_build():
     environment_id = data.get('environment_id')
     branch = data.get('branch', '')
     services = data.get('services') or []  # 选中的服务 basename 列表，空=构建全部
-    project_type = data.get('project_type', 'backend')  # backend / frontend
+    project_type = data.get('project_type', 'backend')  # backend / frontend / h5
     multi_item_id = data.get('multi_item_id')  # 多仓库模板的仓库行 id（有值走多仓分支）
     if not project_id and not multi_item_id:
         return error_response('请选择项目', 400)
@@ -612,7 +612,7 @@ def list_branches():
     """获取项目 Git 远程分支列表（用于构建弹窗下拉选择；按构建类型取 configs 配置）"""
     project_id = request.args.get('project_id', type=int)
     project_type = request.args.get('project_type', 'backend')
-    project_type = project_type if project_type in ('backend', 'frontend') else 'backend'
+    project_type = build_service.normalize_build_type(project_type)
     if not project_id:
         return error_response('缺少 project_id', 400)
 
@@ -622,7 +622,7 @@ def list_branches():
     cfg = template.configs_dict().get(project_type) or {}
     git_url = cfg.get('git_url') or ''
     if not git_url:
-        type_name = '前端' if project_type == 'frontend' else '后端'
+        type_name = build_service.build_type_name(project_type)
         return error_response(f'模板未配置{type_name}的 Git 地址，请先在「流程模板」中完善{type_name}配置', 400)
 
     from modules.cicd.services.credential_service import list_git_branches
@@ -721,6 +721,7 @@ def builds_envs_frames(app_obj):
                 builds[str(env_id)] = {
                     'backend': build_service.summarize_build(lb_map.get('backend')),
                     'frontend': build_service.summarize_build(lb_map.get('frontend')),
+                    'h5': build_service.summarize_build(lb_map.get('h5')),
                 }
         yield {'builds': builds}
         time.sleep(5)

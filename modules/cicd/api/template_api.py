@@ -19,6 +19,7 @@ def _normalize_configs(data):
     return {
         'backend': cfg.get('backend') or {},
         'frontend': cfg.get('frontend') or {},
+        'h5': cfg.get('h5') or {},
     }
 
 

@@ -82,6 +82,7 @@ def list_environments():
             item['builds'] = {
                 'backend': build_service.summarize_build(lb_map.get('backend')),
                 'frontend': build_service.summarize_build(lb_map.get('frontend')),
+                'h5': build_service.summarize_build(lb_map.get('h5')),
             }
             item['last_build'] = item['builds']['backend']  # 兼容旧引用
         result.append(item)

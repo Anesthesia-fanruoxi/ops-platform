@@ -129,7 +129,7 @@ const SvcMixinQuickBuild = {
     },
     // 点击构建：立即弹窗（分支 git ls-remote 可能 1s+，异步加载不阻塞弹窗）
     openBuildDialog(row, type) {
-      this.buildType = (type === 'frontend') ? 'frontend' : 'backend';
+      this.buildType = (type === 'frontend' || type === 'h5') ? type : 'backend';
       this.buildEnv = row;
       if (!row.project_id) { ElementPlus.ElMessage.warning('缺少项目信息'); return; }
 

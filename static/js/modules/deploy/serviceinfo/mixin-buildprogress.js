@@ -49,6 +49,7 @@ const SvcMixinBuildProgress = {
       const rows = [];
       if (builds.backend) rows.push({ ...builds.backend, project_type: 'backend' });
       if (builds.frontend) rows.push({ ...builds.frontend, project_type: 'frontend' });
+      if (builds.h5) rows.push({ ...builds.h5, project_type: 'h5' });
       return rows.sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
     },
     buildStatusText() {
