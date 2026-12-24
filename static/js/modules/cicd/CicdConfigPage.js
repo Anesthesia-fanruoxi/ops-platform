@@ -1,4 +1,5 @@
 const CicdConfigPage = {
+  mixins: [CicdTestBuildMixin],
   compilerOptions: { delimiters: ['[[', ']]'] },
   template: `
 <div class="card cicd-page">
@@ -50,6 +51,7 @@ const CicdConfigPage = {
             <span class="tpl-card-time" v-if="t.updated_at">更新于 [[ t.updated_at.slice(0, 10) ]]</span>
             <span class="tpl-card-time" v-else>未记录更新</span>
             <div class="tpl-card-actions" @click.stop>
+              <el-button v-if="canTestBuild()" link type="warning" size="small" @click="openTestBuild(t)">测试构建</el-button>
               <el-button link type="primary" size="small" @click="openTemplateForm(t)">编辑</el-button>
               <el-button link type="success" size="small" @click="copyTemplate(t)">复制</el-button>
               <el-button link type="danger" size="small" @click="deleteTemplate(t)">删除</el-button>
@@ -304,6 +306,7 @@ const CicdConfigPage = {
 
         <template #footer>
       <template v-if="tplReadonly">
+        <el-button v-if="canTestBuild()" type="warning" @click="openTestBuild(tplForm)">测试构建</el-button>
         <el-button type="primary" @click="tplReadonly = false">编辑</el-button>
         <el-button @click="tplFormVisible=false">关闭</el-button>
       </template>
@@ -650,6 +653,70 @@ const CicdConfigPage = {
       <el-button type="primary" :loading="multiBuilding" @click="submitMultiBuild">开始构建</el-button>
     </template>
   </el-dialog>
+
+  <!-- ═══ 测试构建：不绑环境，只验证模板打包/推镜像 ═══ -->
+  <el-dialog v-model="tbVisible" title="测试构建" width="640px" class="cicd-dialog" :close-on-click-modal="false">
+    <el-alert type="info" :closable="false" show-icon style="margin-bottom:14px"
+              title="测试构建不选择环境。后端验证 Git 拉取、编译、产物收集和镜像打包上传；前端验证编译收集，不发布到环境 Web 目录。部署仍在环境里触发正式构建。" />
+    <el-form label-width="90px" size="small">
+      <el-form-item label="项目">
+        <el-input :model-value="tbTemplate ? (tbTemplate.project_name || '') : ''" disabled />
+      </el-form-item>
+      <el-form-item label="构建类型">
+        <el-radio-group v-model="tbProjectType" @change="onTestBuildTypeChange">
+          <el-radio label="backend">后端</el-radio>
+          <el-radio label="frontend">前端</el-radio>
+        </el-radio-group>
+      </el-form-item>
+      <el-form-item label="分支" required>
+        <el-select v-model="tbBranch" filterable allow-create default-first-option
+                   :loading="tbBranchLoading" placeholder="选择或输入分支" style="width:100%">
+          <el-option v-for="b in tbBranches" :key="b" :label="b" :value="b" />
+        </el-select>
+      </el-form-item>
+    </el-form>
+    <div style="font-size:13px;color:#606266;margin:4px 0 8px">最近测试构建</div>
+    <el-table :data="tbHistory" v-loading="tbHistoryLoading" size="small" max-height="220" empty-text="暂无测试构建">
+      <el-table-column prop="build_no" label="编号" min-width="150" />
+      <el-table-column prop="project_type" label="类型" width="80">
+        <template #default="scope">[[ scope.row.project_type === 'frontend' ? '前端' : '后端' ]]</template>
+      </el-table-column>
+      <el-table-column prop="branch" label="分支" min-width="100" />
+      <el-table-column prop="status" label="状态" width="90">
+        <template #default="scope">
+          <el-tag :type="tbStatusType(scope.row.status)" size="small">[[ tbStatusText(scope.row.status) ]]</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="80">
+        <template #default="scope">
+          <el-button link type="primary" size="small" @click="openTestBuildDrawer(scope.row)">查看</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+    <template #footer>
+      <el-button @click="tbVisible=false">取消</el-button>
+      <el-button type="warning" :loading="tbSubmitting" @click="submitTestBuild">开始测试构建</el-button>
+    </template>
+  </el-dialog>
+
+  <el-drawer v-model="tbDrawerVisible" size="65%" class="bp-drawer" @close="closeTestBuildDrawer">
+    <template #header>
+      <div style="display:flex;align-items:center;gap:12px;width:100%">
+        <span style="font-weight:600;font-size:15px">测试构建 [[ tbBuild?.build_no || '' ]]</span>
+        <el-tag :type="tbStatusType(tbBuild?.status)" size="small">[[ tbStatusText(tbBuild?.status) ]]</el-tag>
+        <el-tag type="warning" size="small" effect="plain">不部署</el-tag>
+        <span style="flex:1"></span>
+        <el-button v-if="tbBuild && ['running', 'pending'].includes(tbBuild.status)"
+                   type="danger" size="small" plain @click="cancelTestBuild">取消构建</el-button>
+      </div>
+    </template>
+    <el-steps align-center style="margin-bottom:20px">
+      <el-step v-for="s in tbSteps" :key="s.step_no" :status="tbStepStatus(s)" :title="s.name" />
+    </el-steps>
+    <el-alert v-if="tbBuild && tbBuild.status === 'failed' && tbBuild.error_msg"
+              :title="tbBuild.error_msg" type="error" :closable="false" show-icon style="margin-bottom:12px" />
+    <div ref="tbLogBox" class="cicd-log-viewer tb-log-box">[[ tbLogText || '等待日志输出...' ]]</div>
+  </el-drawer>
 
 </div>
 `,

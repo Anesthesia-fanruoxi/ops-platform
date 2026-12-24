@@ -52,6 +52,11 @@
   color: #f56c6c;
 }
 
+.tb-log-box {
+  height: calc(100vh - 260px);
+  white-space: pre-wrap;
+}
+
 /* 状态标签颜色 */
 .cicd-status--pending { color: #909399; }
 .cicd-status--running { color: #409eff; }

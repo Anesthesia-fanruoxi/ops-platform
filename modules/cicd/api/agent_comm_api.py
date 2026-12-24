@@ -195,9 +195,14 @@ def agent_build_result(build_id):
         return _agent_error('构建不存在', 404)
 
     # 构建成功后自动触发部署（仅当回调未被拒绝——已取消的构建不触发，防误部署）
-    if build.status == 'success':
+    # 测试构建只验证打包/推镜像，不部署、不发版通知
+    if build.status == 'success' and build_service.is_test_build(build):
+        pass
+    elif build.status == 'success':
         from modules.cicd.services.auto_deploy import trigger_auto_deploy
         trigger_auto_deploy(build.id)
+    elif build_service.is_test_build(build):
+        pass
     elif build.status == 'failed':
         # 构建失败不会进入部署，直接推送发版失败通知（受流程模板 notify_enabled 开关控制）
         from modules.cicd.services.feishu_notify import trigger_release_notify

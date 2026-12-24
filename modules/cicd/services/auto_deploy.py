@@ -90,6 +90,17 @@ def _run(app, build_id):
 
 def auto_deploy_build(build):
     """对成功的构建执行自动部署：改远程 YAML 镜像 tag + kubectl apply"""
+    from modules.cicd.services.build_service import is_test_build
+    if is_test_build(build):
+        logger.info(f'[AutoDeploy] 构建#{build.id} 为测试构建，跳过自动部署')
+        from modules.cicd.services.build_service import update_deploy_step, update_step_by_key
+        if (build.project_type or 'backend') == 'frontend':
+            update_step_by_key(build.build_no, 'publish', 'skipped', '测试构建只验证打包，未执行发布')
+        else:
+            update_deploy_step(build.build_no, 'skipped', '测试构建只验证打包上传，未执行部署')
+        update_step_by_key(build.build_no, 'notify', 'skipped', '测试构建，未发送通知')
+        return
+
     project_name = build.project.name if build.project else ''
     env_name = build.environment.name if build.environment else ''
     if not project_name or not env_name:

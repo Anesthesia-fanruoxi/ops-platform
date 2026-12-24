@@ -12,7 +12,8 @@
 | Agent 节点 | 注册、心跳、指标采集、SSH 安装/卸载/更新、禁用启用、日志与指标代理 |
 | 调度 | 评分选优、排队、重跑钉住原节点、调度决策日志 |
 | 构建 | 全量/部分构建、步骤状态、日志 SSE、取消、重跑 |
-| 自动部署 | 构建成功后改远程 YAML 镜像 tag + `kubectl apply` |
+| 测试构建 | 流程模板页触发，不绑环境；只验证 clone/编译/收集/打镜像/推镜像，成功后跳过部署。镜像命名空间与工作目录使用 `{project}-testbuild`，与真实环境隔离 |
+| 自动部署 | 正式发版构建成功后改远程 YAML 镜像 tag + `kubectl apply`；测试构建不部署 |
 | 发版通知 | 流程模板可开关的末步（`notify`），构建/部署结束推送飞书卡片 |
 | 调度中心 | 概览 SSE、调度日志、节点评分，实时看板 |
 
@@ -116,7 +117,7 @@
 
 **构建**（`/api/cicd/builds`）
 
-- `GET/POST /`：列表 / 触发
+- `GET/POST /`：列表 / 触发（正式发版必须带 `environment_id`；`test_build=true` 为测试构建，不绑环境、不部署）
 - `GET /<id>`：详情
 - `POST /<id>/cancel|rerun`：取消 / 重跑
 - `GET /<id>/steps|steps/stream|log`：步骤 / 步骤 SSE / 日志

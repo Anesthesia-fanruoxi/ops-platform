@@ -28,6 +28,7 @@ def list_templates():
     templates = CicdFlowTemplate.query.order_by(CicdFlowTemplate.created_at.desc()).all()
     return success_response([{
         'id': t.id,
+        'project_id': t.project_id,
         'project_name': t.project.name if t.project else '',
         'project_type': t.project_type,
         'language': (t.configs_dict().get(t.project_type) or {}).get('language', ''),

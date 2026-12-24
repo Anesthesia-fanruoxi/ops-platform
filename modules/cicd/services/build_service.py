@@ -22,12 +22,46 @@ BUILD_LOG_DIR = os.path.join('logs', 'cicd')
 # 步骤状态 Redis 读改写串行锁（多线程并发读改写会互相覆盖状态，必须原子化）
 _build_json_lock = threading.RLock()
 
+# 不能用 test：真实环境名常见就是 test，镜像命名空间/工作目录会撞车
+TEST_ENV_LABEL = 'testbuild'
+
+
+def is_test_build(build):
+    """测试构建：不绑定环境，只验证模板打包/推镜像，不部署。"""
+    if not build:
+        return False
+    snap = build.get_steps_snapshot() if hasattr(build, 'get_steps_snapshot') else {}
+    if snap.get('test_build'):
+        return True
+    return build.environment_id is None and not getattr(build, 'batch_id', None)
+
+
+def build_env_label(build):
+    """构建所属环境名；测试构建固定为 testbuild，避免与真实环境（含名为 test 的环境）目录/镜像命名冲突。"""
+    if build and build.environment:
+        return build.environment.name
+    if is_test_build(build):
+        return TEST_ENV_LABEL
+    return 'default'
+
+
+def serial_lock_key(build):
+    """单仓构建串行锁：正式发版按环境互斥，测试构建按项目互斥，互不影响。"""
+    if not build or not build.project_id or getattr(build, 'batch_id', None):
+        return None
+    if is_test_build(build):
+        return f'lock:test:{build.project_id}'
+    if build.environment_id:
+        return f'lock:env:{build.project_id}:{build.environment_id}'
+    return f'lock:env:{build.project_id}:none'
+
+
 def get_build_work_subdir(build):
     """计算 Agent 构建工作子目录名：{project}-{env}-{type}
     前后端隔离（type 后缀），同一 Agent 并发构建前端/后端时互不覆盖（任务推送与日志查询两端一致）
     """
     proj = build.project.name if build.project else 'unknown'
-    env = build.environment.name if build.environment else 'default'
+    env = build_env_label(build)
     typ = build.project_type or 'backend'
     return re.sub(r'[^A-Za-z0-9_-]', '-', f'{proj}-{env}-{typ}')
 
@@ -36,7 +70,7 @@ def get_build_image_namespace(build):
     镜像仓库路径 = {harbor}/{namespace}/{服务名}:{tag}；类型由 project_type 单独区分
     """
     proj = build.project.name if build.project else 'unknown'
-    env = build.environment.name if build.environment else 'default'
+    env = build_env_label(build)
     return re.sub(r'[^A-Za-z0-9_-]', '-', f'{proj}-{env}').lower()
 
 # 动态步骤定义：根据 project_type 生成
@@ -74,21 +108,36 @@ def _generate_build_no():
     return f'B{ts}{random.randint(1000, 9999)}'
 
 def trigger_build(project_id, environment_id, branch, triggered_by, services=None, project_type='backend',
-                  multi_item_id=None, maven_settings_id=None, fixed_ip=False):
+                  multi_item_id=None, maven_settings_id=None, fixed_ip=False, test_build=False):
     """
     触发构建：从项目大模板快照配置，创建 pending Build 记录。
     services: 选中的服务 basename 列表，空/None = 构建全部服务。
     project_type: backend / frontend —— 从模板 configs 取对应类型的配置（语言/Git/编译/产物）。
     multi_item_id: 非空时走多仓库模板分支（独立逻辑，不经过下面的单仓代码）。
     fixed_ip: 本次发版是否绑定固定出口IP（默认 False，仅本次构建生效）。
+    test_build: True 时不绑定环境，只跑打包/推镜像，成功后跳过部署。
     返回 (build, error_msg)
     """
     fixed_ip = bool(fixed_ip)
+    test_build = bool(test_build)
     # ── 多仓库分支：与单仓完全隔离，单仓逻辑保持原样 ──
     if multi_item_id:
         from modules.cicd.services.multi_repo_service import trigger_item_build
         return trigger_item_build(multi_item_id, environment_id, branch, triggered_by,
                                   maven_settings_id=maven_settings_id, fixed_ip=fixed_ip)
+
+    if test_build:
+        environment_id = None
+        fixed_ip = False
+    else:
+        if not environment_id:
+            return None, '请选择环境'
+        from modules.deploy.models import Environment
+        env = Environment.query.get(environment_id)
+        if not env or getattr(env, 'is_deleted', False):
+            return None, '环境不存在'
+        if project_id and int(env.project_id) != int(project_id):
+            return None, '环境与项目不匹配'
 
     # 查项目大模板
     template = CicdFlowTemplate.query.filter_by(project_id=project_id).first()
@@ -152,6 +201,7 @@ def trigger_build(project_id, environment_id, branch, triggered_by, services=Non
         'image_name': image_name,
         'image_tag': image_tag,
         'project_type': project_type,
+        'test_build': test_build,
     }
 
     build = Build(
@@ -201,15 +251,15 @@ def cancel_build(build_id):
                 finish_batch_if_done(build.batch_id)
             except Exception:
                 logger.exception('[build] 更新批次状态失败')
-        # pending 可能处于「已派发持锁、尚未收到首步回调」窗口，比对 owner 释放同环境锁防残留
-        if build.project_id:
+        # pending 可能处于「已派发持锁、尚未收到首步回调」窗口，比对 owner 释放串行锁防残留
+        _lock_key = serial_lock_key(build)
+        if _lock_key:
             from core.redis_client import cache_get, cache_delete as _cd2
-            _lock_key = f'lock:env:{build.project_id}:{build.environment_id}'
             try:
                 if cache_get(_lock_key) == build.build_no:
                     _cd2(_lock_key)
             except Exception as e:
-                logger.warning('[build] 释放同环境锁失败 %s: %s', _lock_key, e)
+                logger.warning('[build] 释放构建串行锁失败 %s: %s', _lock_key, e)
         return True, '已取消'
     if build.status == 'running':
         build.cancel_requested = True
@@ -398,19 +448,26 @@ def complete_build(build_id, status, image_digest='', error=''):
         update_deploy_step(build.build_no, 'skipped', '构建未成功，未执行部署')
     elif status == 'cancelled':
         update_deploy_step(build.build_no, 'skipped', '构建已取消，未执行部署')
+    elif status == 'success' and is_test_build(build):
+        skip_reason = '测试构建只验证打包上传，未执行部署'
+        if (build.project_type or 'backend') == 'frontend':
+            update_step_by_key(build.build_no, 'publish', 'skipped', skip_reason)
+        else:
+            update_deploy_step(build.build_no, 'skipped', skip_reason)
+        update_step_by_key(build.build_no, 'notify', 'skipped', '测试构建，未发送通知')
 
     # 清除领取标记（终态由 status 兜底）
     from core.redis_client import cache_delete
     cache_delete(f'build:claim:{build.id}')
-    # 释放同环境串行锁（终态放行同一环境的下一个排队构建；owner=build_no 比对防误删）
-    if build.project_id:
+    # 释放串行锁（终态放行下一个排队构建；owner=build_no 比对防误删）
+    _lock_key = serial_lock_key(build)
+    if _lock_key:
         from core.redis_client import cache_get, cache_delete as _cd2
-        _lock_key = f'lock:env:{build.project_id}:{build.environment_id}'
         try:
             if cache_get(_lock_key) == build.build_no:
                 _cd2(_lock_key)
         except Exception as e:
-            logger.warning('[build] 释放同环境锁失败 %s: %s', _lock_key, e)
+            logger.warning('[build] 释放构建串行锁失败 %s: %s', _lock_key, e)
 
     # 释放容量后触发调度，消化排队任务
     from modules.cicd.services.dispatch_service import dispatch_pending
@@ -422,7 +479,10 @@ def complete_build(build_id, status, image_digest='', error=''):
         agent = BuildAgent.query.get(build.agent_id)
         if agent and agent.keep_builds:
             keep = agent.keep_builds
-    cleanup_old_build_records(build.environment_id, keep)
+    if is_test_build(build):
+        cleanup_old_test_build_records(build.project_id, keep)
+    else:
+        cleanup_old_build_records(build.environment_id, keep)
 
     return build
 
@@ -481,6 +541,43 @@ def cleanup_old_build_records(environment_id, keep):
     except Exception as e:
         db.session.rollback()
         logger.warning('[build] 清理旧构建记录失败（环境 %s，%d 条未清理）: %s', environment_id, len(doomed), e)
+
+
+def cleanup_old_test_build_records(project_id, keep):
+    """测试构建不绑环境，按项目保留最近 keep 条终态记录。"""
+    if not project_id:
+        return
+    try:
+        keep = int(keep)
+    except (TypeError, ValueError):
+        keep = 5
+    if keep < 1:
+        keep = 1
+    builds = Build.query.filter_by(project_id=project_id, environment_id=None) \
+        .order_by(Build.created_at.desc(), Build.id.desc()).all()
+    doomed = [b for b in builds[keep:] if b.status not in ('pending', 'running')]
+    if not doomed:
+        return
+    try:
+        from modules.cicd.models import ScheduleLog
+        doomed_ids = [b.id for b in doomed]
+        ScheduleLog.query.filter(ScheduleLog.build_id.in_(doomed_ids)).update(
+            {ScheduleLog.build_id: None}, synchronize_session=False)
+        removed = 0
+        for old in doomed:
+            try:
+                if old.log_file and os.path.exists(old.log_file):
+                    os.remove(old.log_file)
+            except OSError:
+                pass
+            db.session.delete(old)
+            removed += 1
+        db.session.commit()
+        if removed:
+            logger.info('[build] 已清理旧测试构建 %d 条（项目 %s 保留 %d 条）', removed, project_id, keep)
+    except Exception as e:
+        db.session.rollback()
+        logger.warning('[build] 清理旧测试构建失败（项目 %s）: %s', project_id, e)
 
 def get_env_last_branch(environment_id):
     """获取环境最近一次构建的分支（独立记忆）"""
@@ -721,8 +818,9 @@ def fail_stale_agent_builds(agent_id, reason='Agent 重启，构建中断'):
         except Exception:
             logger.exception('[build] 中断构建步骤收尾失败 #%s', b.id)
         cache_delete(f'build:claim:{b.id}')
-        if b.environment_id:
-            cache_delete(f'lock:env:{b.project_id}:{b.environment_id}')
+        _lock_key = serial_lock_key(b)
+        if _lock_key:
+            cache_delete(_lock_key)
     db.session.commit()
     logger.warning('[build] Agent#%s 重启，已中断 %d 个在途构建', agent_id, len(builds))
     try:

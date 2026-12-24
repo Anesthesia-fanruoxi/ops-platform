@@ -25,6 +25,9 @@ def list_builds():
         q = q.filter_by(project_id=project_id)
     if environment_id:
         q = q.filter_by(environment_id=environment_id)
+    test_build = request.args.get('test_build', '')
+    if str(test_build).lower() in ('1', 'true', 'yes'):
+        q = q.filter(Build.environment_id.is_(None))
     if status:
         q = q.filter_by(status=status)
     if project_type in ('backend', 'frontend'):
@@ -49,8 +52,15 @@ def trigger_build():
     triggered_by = g.current_user.display_name() if g.current_user else 'system'
     from modules.cicd.services.fixed_ip import truthy
     fixed_ip = truthy(data.get('fixed_ip', False))
+    test_build = truthy(data.get('test_build', False))
+    if test_build:
+        environment_id = None
+        fixed_ip = False
+    elif not multi_item_id and not environment_id:
+        return error_response('请选择环境', 400)
     build, err = build_service.trigger_build(project_id, environment_id, branch, triggered_by, services,
-                                             project_type, multi_item_id=multi_item_id, fixed_ip=fixed_ip)
+                                             project_type, multi_item_id=multi_item_id, fixed_ip=fixed_ip,
+                                             test_build=test_build)
     if err:
         return error_response(err, 400)
     return success_response(build.to_dict(), '构建已提交')

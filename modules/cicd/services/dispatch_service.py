@@ -62,6 +62,9 @@ def _frontend_web_dir(build, agent):
     mount_root = (agent.frontend_mount_dir or '').strip().rstrip('/')
     if not mount_root:
         return ''
+    # 测试构建只验证编译收集，不发布到环境 Web 目录
+    if build_service.is_test_build(build):
+        return ''
     sub = ''
     try:
         sub = ((build.get_steps_snapshot() or {}).get('publish_dir') or '').strip().strip('/')
@@ -358,12 +361,12 @@ def _dispatch_one(build):
     # 同环境串行（第 3 条）：同 project_id + environment_id 同时只允许一个构建（Redis 原子锁，
     # 防跨 worker 竞态）；即使存在空闲 Agent 也不派发；前一个完成（成功/失败/取消）后释放锁自动放行
     if build.project_id and not build.batch_id:
-        # 普通单仓构建：批次进行中时等待，避免与批次并发
+        # 普通单仓构建：批次进行中时等待，避免与批次并发；测试构建不绑环境，不参与批次锁
         from modules.cicd.services.multi_repo_service import batch_lock_active
-        if batch_lock_active(build.project_id, build.environment_id):
+        if not build_service.is_test_build(build) and batch_lock_active(build.project_id, build.environment_id):
             _wait_dispatch(build, logs, '同环境批次构建进行中，普通构建排队等待', status='same_env')
             return
-        env_lock = f'lock:env:{build.project_id}:{build.environment_id}'
+        env_lock = build_service.serial_lock_key(build)
         # 锁值 = 本构建 build_no（owner），释放时比对防误删他人锁
         if not set_if_absent(env_lock, value=build.build_no, ttl=21600000):
             # 残留锁自愈：owner 构建非活跃（取消/终态/历史 waiting）时清理后重试抢锁
@@ -488,7 +491,9 @@ def _active_log(build):
             build_id=build.id,
             build_no=build.build_no,
             project_name=build.project.name if build.project else '',
-            environment_name=build.environment.name if build.environment else '',
+            environment_name=(build.environment.name if build.environment else '') or (
+                '测试构建' if build_service.is_test_build(build) else ''
+            ),
             branch=build.branch,
             triggered_by=build.triggered_by,
             status='dispatching',

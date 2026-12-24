@@ -300,7 +300,12 @@ class Build(db.Model):
             'project_id': self.project_id,
             'project_name': self.project.name if self.project else '',
             'environment_id': self.environment_id,
-            'environment_name': self.environment.name if self.environment else '',
+            'environment_name': self.environment.name if self.environment else (
+                '测试构建' if (self.get_steps_snapshot() or {}).get('test_build') or not self.environment_id else ''
+            ),
+            'test_build': bool((self.get_steps_snapshot() or {}).get('test_build')) or (
+                self.environment_id is None and not self.batch_id
+            ),
             'batch_id': self.batch_id,
             'agent_id': self.agent_id,
             'agent_name': self.agent.name if self.agent else '',
