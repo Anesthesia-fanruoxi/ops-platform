@@ -57,6 +57,7 @@ type StepConfig struct {
 	ImageTag          string         `json:"image_tag"`
 	BatchNo           string         `json:"batch_no"` // 多仓批次号：同批构建目录按批次整体保留
 	WebDir            string         `json:"web_dir"` // 前端发布目录：Agent 机 NFS web 挂载根 + 项目/环境/web（空=跳过发布）
+	SkipPush          bool           `json:"skip_push"` // 测试构建跳过推送：Harbor 命名空间依赖环境
 }
 
 // ServiceSpec 多仓库模板中的一个服务：服务名 + 仓库内产物目录
@@ -309,7 +310,7 @@ func executeBuild(task *BuildTask) {
 			webDir := task.Steps.WebDir
 			if webDir == "" {
 				stepLog.log("未配置前端发布目录（web_dir 为空），跳过发布")
-				sendStep(task.BuildID, 4, "publish", "success", "")
+				sendStep(task.BuildID, 4, "publish", "skipped", "")
 			} else {
 				stepLog.log(fmt.Sprintf("\n=== 发布到 Web 目录 ===\n源: %s/dist\n目标: %s\n", productDir, webDir))
 				if err := execPublishDist(stepLog, productDir, webDir); err != nil {
@@ -365,9 +366,12 @@ func executeBuild(task *BuildTask) {
 			}
 		}
 
-		// Step 5: Docker Push
+		// Step 5: Docker Push（测试构建跳过：推送目标命名空间依赖环境）
 		if success && startStep <= 5 {
-			if task.Harbor.URL != "" {
+			if task.Steps.SkipPush {
+				stepLog.log("\n=== Docker Push ===\n测试构建跳过推送：镜像仓库命名空间依赖环境")
+				sendStep(task.BuildID, 5, "docker_push", "skipped", "")
+			} else if task.Harbor.URL != "" {
 				cancelled = sendStep(task.BuildID, 5, "docker_push", "running", "")
 				if cancelled {
 					sendResult(task.BuildID, "cancelled", "", "构建已取消")

@@ -97,7 +97,8 @@ def auto_deploy_build(build):
         if (build.project_type or 'backend') == 'frontend':
             update_step_by_key(build.build_no, 'publish', 'skipped', '测试构建只验证打包，未执行发布')
         else:
-            update_deploy_step(build.build_no, 'skipped', '测试构建只验证打包上传，未执行部署')
+            update_step_by_key(build.build_no, 'docker_push', 'skipped', '测试构建不推送镜像：推送依赖环境命名空间')
+            update_deploy_step(build.build_no, 'skipped', '测试构建只验证打包，未执行部署')
         update_step_by_key(build.build_no, 'notify', 'skipped', '测试构建，未发送通知')
         return
 

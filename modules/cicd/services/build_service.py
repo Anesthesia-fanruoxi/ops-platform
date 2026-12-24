@@ -27,7 +27,7 @@ TEST_ENV_LABEL = 'testbuild'
 
 
 def is_test_build(build):
-    """测试构建：不绑定环境，只验证模板打包/推镜像，不部署。"""
+    """测试构建：不绑定环境，只验证模板打包，不推镜像、不部署。"""
     if not build:
         return False
     snap = build.get_steps_snapshot() if hasattr(build, 'get_steps_snapshot') else {}
@@ -115,7 +115,7 @@ def trigger_build(project_id, environment_id, branch, triggered_by, services=Non
     project_type: backend / frontend —— 从模板 configs 取对应类型的配置（语言/Git/编译/产物）。
     multi_item_id: 非空时走多仓库模板分支（独立逻辑，不经过下面的单仓代码）。
     fixed_ip: 本次发版是否绑定固定出口IP（默认 False，仅本次构建生效）。
-    test_build: True 时不绑定环境，只跑打包/推镜像，成功后跳过部署。
+    test_build: True 时不绑定环境，只跑打包，成功后跳过推送和部署。
     返回 (build, error_msg)
     """
     fixed_ip = bool(fixed_ip)
@@ -202,6 +202,7 @@ def trigger_build(project_id, environment_id, branch, triggered_by, services=Non
         'image_tag': image_tag,
         'project_type': project_type,
         'test_build': test_build,
+        'skip_push': test_build,  # 推送依赖环境对应的 Harbor 命名空间，测试构建不推
     }
 
     build = Build(
@@ -449,10 +450,11 @@ def complete_build(build_id, status, image_digest='', error=''):
     elif status == 'cancelled':
         update_deploy_step(build.build_no, 'skipped', '构建已取消，未执行部署')
     elif status == 'success' and is_test_build(build):
-        skip_reason = '测试构建只验证打包上传，未执行部署'
+        skip_reason = '测试构建只验证打包，未执行部署'
         if (build.project_type or 'backend') == 'frontend':
-            update_step_by_key(build.build_no, 'publish', 'skipped', skip_reason)
+            update_step_by_key(build.build_no, 'publish', 'skipped', '测试构建不发布到环境 Web 目录')
         else:
+            update_step_by_key(build.build_no, 'docker_push', 'skipped', '测试构建不推送镜像：推送依赖环境命名空间')
             update_deploy_step(build.build_no, 'skipped', skip_reason)
         update_step_by_key(build.build_no, 'notify', 'skipped', '测试构建，未发送通知')
 

@@ -1,4 +1,4 @@
-// CI/CD 流程模板页：测试构建（不绑环境，只验证打包/推镜像）
+// CI/CD 流程模板页：测试构建（不绑环境，只验证打包，不推送）
 const CicdTestBuildMixin = {
   data() {
     return {
@@ -101,7 +101,7 @@ const CicdTestBuildMixin = {
       }, (res) => {
         this.tbSubmitting = false;
         if (res.code === 200) {
-          ElementPlus.ElMessage.success('测试构建已提交，不会部署到任何环境');
+          ElementPlus.ElMessage.success('测试构建已提交，不会推送镜像，也不会部署到任何环境');
           this.tbVisible = false;
           this.openTestBuildDrawer(res.data);
         } else {

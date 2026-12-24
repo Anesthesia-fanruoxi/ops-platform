@@ -654,10 +654,10 @@ const CicdConfigPage = {
     </template>
   </el-dialog>
 
-  <!-- ═══ 测试构建：不绑环境，只验证模板打包/推镜像 ═══ -->
+  <!-- ═══ 测试构建：不绑环境，只验证模板打包 ═══ -->
   <el-dialog v-model="tbVisible" title="测试构建" width="640px" class="cicd-dialog" :close-on-click-modal="false">
     <el-alert type="info" :closable="false" show-icon style="margin-bottom:14px"
-              title="测试构建不选择环境。后端验证 Git 拉取、编译、产物收集和镜像打包上传；前端验证编译收集，不发布到环境 Web 目录。部署仍在环境里触发正式构建。" />
+              title="测试构建不选择环境。后端验证 Git 拉取、编译、产物收集和 Docker 打包，不推送镜像；前端验证编译和 dist 收集，不发布到环境 Web 目录。推送和部署仍在环境里触发正式构建。" />
     <el-form label-width="90px" size="small">
       <el-form-item label="项目">
         <el-input :model-value="tbTemplate ? (tbTemplate.project_name || '') : ''" disabled />
@@ -704,7 +704,7 @@ const CicdConfigPage = {
       <div style="display:flex;align-items:center;gap:12px;width:100%">
         <span style="font-weight:600;font-size:15px">测试构建 [[ tbBuild?.build_no || '' ]]</span>
         <el-tag :type="tbStatusType(tbBuild?.status)" size="small">[[ tbStatusText(tbBuild?.status) ]]</el-tag>
-        <el-tag type="warning" size="small" effect="plain">不部署</el-tag>
+        <el-tag type="warning" size="small" effect="plain">不推送 / 不部署</el-tag>
         <span style="flex:1"></span>
         <el-button v-if="tbBuild && ['running', 'pending'].includes(tbBuild.status)"
                    type="danger" size="small" plain @click="cancelTestBuild">取消构建</el-button>

@@ -163,6 +163,8 @@ def assemble_task(build, agent):
             # 前端发布目标：Agent 机 NFS web 挂载根 + 项目/环境/web 子路径（空=跳过发布步骤）
             # 例：frontend_mount_dir=/web, 项目 ysh, 环境 test → /web/ysh/test/web
             'web_dir': _frontend_web_dir(build, agent),
+            # 测试构建不推镜像：Harbor 命名空间是 {项目}-{环境}，无环境不能推
+            'skip_push': bool(steps.get('skip_push') or steps.get('test_build')),
         },
         'harbor': _harbor_config_from_agent(agent),
         'cancel_requested': build.cancel_requested or False,
