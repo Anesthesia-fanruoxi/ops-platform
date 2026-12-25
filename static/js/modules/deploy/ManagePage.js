@@ -1,5 +1,5 @@
 const ManagePage = {
-  mixins: [BuildProgressMixin],
+  mixins: [BuildProgressMixin, BuildReleaseMixin],
   compilerOptions: { delimiters: ['[[', ']]'] },
   template: `
     <div class="card" style="display:flex;flex-direction:column;height:calc(100vh - 120px)">
@@ -225,17 +225,56 @@ const ManagePage = {
     </el-dialog>
 
     <!-- 构建弹窗：两栏对称（左分支 / 右构建范围），与服务信息页快捷部署一致 -->
-    <el-dialog v-model="buildDialogVisible" :title="'构建' + buildTypeLabel(buildType) + ' - ' + (buildEnv?.project || '') + '-' + (buildEnv?.environment || '')"
+    <el-dialog v-model="buildDialogVisible" :title="buildDialogTitleText"
                width="810px" top="10vh" class="build-dialog" :close-on-click-modal="false">
-      <div class="build-two-col" :style="{ flexDirection: multiBuildMode ? 'row-reverse' : 'row' }">
+      <div v-if="releaseDialogEmpty" class="svc-col-empty" style="padding:72px 8px;text-align:center;line-height:1.8">
+        当前流程没有已启用的构建类型。<br>请到流程模板中打开要发版的类型。
+      </div>
+      <div v-else-if="oneClickMode" class="build-one-click">
+        <div class="build-col-head">
+          <span class="build-col-title">一键发版</span>
+          <el-radio-group v-model="buildType" size="small" @change="onDeployTypeChange">
+            <el-radio-button v-if="showReleaseType('backend')" value="backend">后端</el-radio-button>
+            <el-radio-button v-if="showReleaseType('frontend')" value="frontend">前端</el-radio-button>
+            <el-radio-button v-if="showReleaseType('h5')" value="h5">H5</el-radio-button>
+            <el-radio-button v-if="canOneClick" value="all">一键发版</el-radio-button>
+          </el-radio-group>
+        </div>
+        <div class="build-one-click-hint">只触发已启用的类型。分支默认用上一次发版的分支，没有记录时用 master。</div>
+        <div v-for="type in releaseTypes" :key="type" class="build-one-click-row">
+          <strong>[[ releaseTypeLabel(type) ]]</strong>
+          <el-select v-model="oneClickBranch[type]" filterable allow-create default-first-option size="small" :loading="oneClickLoading[type]" placeholder="默认分支">
+            <el-option v-for="b in oneClickOptions[type]" :key="type + '-' + b" :label="b" :value="b" />
+          </el-select>
+          <span class="build-one-click-scope">[[ type === 'backend' ? ('发布 ' + selectedServiceCount + ' 个服务') : ('发布到 ' + (type === 'h5' ? 'h5' : 'web') + ' 目录') ]]</span>
+        </div>
+        <div v-if="releaseTypes.includes('backend')" class="svc-service-list" style="margin-top:8px">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+            <span style="color:#606266;font-size:13px">已选 [[ selectedServiceCount ]] / [[ serviceOptions.length ]] 个服务</span>
+            <el-switch :model-value="allServicesChecked" @change="toggleAllServices" active-text="全部勾选" size="small" />
+          </div>
+          <div v-if="!serviceOptions.length" class="svc-col-loading">[[ servicesLoaded ? '暂未配置服务' : '加载中...' ]]</div>
+          <div v-for="s in serviceOptions" :key="'oc-' + s" class="svc-service-item">
+            <span style="font-family:monospace;font-size:13px">[[ s ]]</span>
+            <el-switch v-model="serviceToggles[s]" size="small" />
+          </div>
+        </div>
+        <div v-if="releaseTypes.includes('backend')" style="display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:10px;border-top:1px dashed #ebeef5;flex-wrap:wrap">
+          <el-switch v-model="buildFixedIp" size="small" />
+          <span style="color:#606266;font-size:13px">本次发版绑定固定IP出口</span>
+          <span style="color:#909399;font-size:11.5px">默认不绑定，仅本次生效</span>
+        </div>
+      </div>
+      <div v-else class="build-two-col" :style="{ flexDirection: multiBuildMode ? 'row-reverse' : 'row' }">
         <!-- 左栏：分支（多仓模式下视觉上在右侧） -->
         <div class="build-col">
           <div class="build-col-head">
             <span class="build-col-title">分支</span>
             <el-radio-group v-model="buildType" size="small" @change="onDeployTypeChange">
-              <el-radio-button value="backend">后端</el-radio-button>
-              <el-radio-button value="frontend">前端</el-radio-button>
-              <el-radio-button value="h5">H5</el-radio-button>
+              <el-radio-button v-if="showReleaseType('backend')" value="backend">后端</el-radio-button>
+              <el-radio-button v-if="showReleaseType('frontend')" value="frontend">前端</el-radio-button>
+              <el-radio-button v-if="showReleaseType('h5')" value="h5">H5</el-radio-button>
+              <el-radio-button v-if="canOneClick" value="all">一键发版</el-radio-button>
             </el-radio-group>
           </div>
           <div v-if="multiBuildMode && !multiBranchReady" class="svc-col-empty" style="padding:60px 8px;text-align:center;line-height:1.8">
@@ -326,7 +365,7 @@ const ManagePage = {
       </div>
       <template #footer>
         <el-button @click="buildDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="buildTriggering" @click="executeBuild">触发构建</el-button>
+        <el-button v-if="!releaseDialogEmpty" type="primary" :loading="buildTriggering" @click="oneClickMode ? confirmOneClick() : executeBuild()">[[ oneClickMode ? '一键发版' : '触发构建' ]]</el-button>
       </template>
     </el-dialog>
 
@@ -1240,11 +1279,12 @@ const ManagePage = {
     },
     // 点击构建：先校验该类型模板配置并预取分支，成功后才弹出分支选择框（避免未配置时弹窗一闪而过）
     openBuildDialog(row, type) {
-      this.buildType = (type === 'frontend' || type === 'h5') ? type : 'backend';
+      this.buildType = (type === 'frontend' || type === 'h5' || type === 'all') ? type : 'backend';
       this.buildEnv = row;
       if (!row.project_id) { ElementPlus.ElMessage.warning('缺少项目信息'); return; }
 
       // 立即弹窗（git ls-remote 可能 1s+，分支异步加载不阻塞）
+      this.resetReleaseState();
       this._initBuildDialog(row);
       this.buildDialogVisible = true;
       this._loadBuildContext(row);
@@ -1310,6 +1350,8 @@ const ManagePage = {
           });
         }
         if (!options.length) { this._loadSingleBuildContext(row); return; }
+        this.releaseLoaded = true;
+        this.releaseTypes = ['backend', 'frontend', 'h5'];
         this.multiBuildMode = true;
         this.multiTemplateId = tpl.id;
         this.multiServiceItemMap = map;
@@ -1326,15 +1368,27 @@ const ManagePage = {
         this.recentBranchesFiltered = [];
       }, () => this._loadSingleBuildContext(row));
     },
-    // 单仓：原有分支 + 服务加载
+    // 单仓：先按流程模板启用类型收敛，再加载分支 + 服务
     _loadSingleBuildContext(row) {
+      this.applyReleaseTypes(row, (ok) => {
+        if (!ok) return;
+        if (this.buildType === 'all') {
+          this.loadOneClickContext(row);
+          return;
+        }
+        this._loadSingleBuildBody(row);
+      });
+    },
+    _loadSingleBuildBody(row) {
+      const lastBranch = this.lastReleaseBranch(row, this.buildType);
+      this.buildBranch = lastBranch || 'master';
       if (this.buildType === 'backend') this._loadBuildServices(row);
       this.branchLoading = true;
       ajax('GET', '/api/cicd/builds/branches?project_id=' + row.project_id + '&project_type=' + this.buildType, null, (r) => {
         this.branchLoading = false;
         if (r.code === 200) {
           let branches = r.data || [];
-          const lastBranch = (row.last_build && row.last_build.branch) || '';
+          const lastBranch = this.lastReleaseBranch(row, this.buildType);
           if (lastBranch && !branches.includes(lastBranch)) branches.unshift(lastBranch);
           this.branchOptions = branches;
           this.branchFiltered = branches;
@@ -1438,8 +1492,19 @@ const ManagePage = {
     // 弹窗内类型切换：重开构建弹窗（重拉分支/服务）
     onDeployTypeChange() {
       if (!this.buildEnv || !this.buildEnv.id) return;
+      if (this.buildType === 'all') {
+        this.loadOneClickContext(this.buildEnv);
+        return;
+      }
       this.buildViewType = this.buildType;
       this.openBuildDialog(this.buildEnv, this.buildType);
+    },
+    _afterOneClick(builds) {
+      this.loadEnvs();
+      if (builds && builds.length) {
+        this.openProgressDrawer(builds[0]);
+        builds.forEach(b => { if (b.status === 'failed') this.trackBuild(b); });
+      }
     },
     // 点击输入框：清空默认分支提示，开始输入即过滤
     onBranchFocus() {

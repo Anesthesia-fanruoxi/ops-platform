@@ -165,6 +165,9 @@ def trigger_build(project_id, environment_id, branch, triggered_by, services=Non
 
     project_type = normalize_build_type(project_type)
     cfg = template.configs_dict().get(project_type) or {}
+    if not test_build and not bool(cfg.get('release_enabled')):
+        type_name = build_type_name(project_type)
+        return None, f'{type_name}未启用，请先在流程模板中打开该类型'
     language = cfg.get('language') or ''
     git_url = cfg.get('git_url') or ''
     if not git_url:

@@ -66,6 +66,63 @@ def trigger_build():
     return success_response(build.to_dict(), '构建已提交')
 
 
+@require_permission('op:cicd_build')
+def trigger_release():
+    """一键发版：只触发流程模板里已启用的类型，未启用的直接跳过。"""
+    data = request.json or {}
+    project_id = data.get('project_id')
+    environment_id = data.get('environment_id')
+    if not project_id:
+        return error_response('请选择项目', 400)
+    if not environment_id:
+        return error_response('请选择环境', 400)
+
+    template = CicdFlowTemplate.query.filter_by(project_id=project_id).first()
+    if not template:
+        return error_response('该项目未配置 CI/CD 流程模板', 400)
+
+    from modules.cicd.api.template_api import release_enabled_types
+    enabled = release_enabled_types(template)
+    if not enabled:
+        return error_response('当前流程没有已启用的构建类型', 400)
+
+    items = data.get('items') or []
+    if not isinstance(items, list) or not items:
+        return error_response('请选择要发版的类型', 400)
+
+    triggered_by = g.current_user.display_name() if g.current_user else 'system'
+    from modules.cicd.services.fixed_ip import truthy
+    fixed_ip = truthy(data.get('fixed_ip', False))
+
+    builds = []
+    errors = []
+    seen = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        project_type = build_service.normalize_build_type(item.get('project_type'), default='')
+        if project_type not in enabled or project_type in seen:
+            continue
+        seen.add(project_type)
+        branch = (item.get('branch') or '').strip() or 'master'
+        services = item.get('services') or []
+        build, err = build_service.trigger_build(
+            project_id, environment_id, branch, triggered_by, services,
+            project_type, fixed_ip=fixed_ip if project_type == 'backend' else False,
+        )
+        if err:
+            errors.append(build_service.build_type_name(project_type) + '：' + err)
+            continue
+        builds.append(build.to_dict())
+
+    if not builds:
+        return error_response(errors[0] if errors else '没有可触发的已启用类型', 400)
+    msg = '已触发 ' + str(len(builds)) + ' 个发版任务'
+    if errors:
+        msg += '，部分未触发：' + '；'.join(errors)
+    return success_response({'builds': builds, 'errors': errors, 'count': len(builds)}, msg)
+
+
 @require_any_permission('page:cicd', 'op:cicd_build')
 def get_build(build_id):
     """构建详情"""

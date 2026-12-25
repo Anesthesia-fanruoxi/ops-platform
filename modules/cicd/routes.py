@@ -20,12 +20,14 @@ agent_comm_bp = Blueprint('cicd_agent_comm', __name__)
 # ─── 流程模板 ─────────────────────────────────────────────────
 from modules.cicd.api.template_api import (
     list_templates, create_template, update_template,
-    delete_template, get_template
+    delete_template, get_template, get_template_by_project, set_release_enabled
 )
 
 template_bp.add_url_rule('', 'list_templates', list_templates, methods=['GET'])
 template_bp.add_url_rule('', 'create_template', create_template, methods=['POST'])
+template_bp.add_url_rule('/by-project/<int:project_id>', 'get_template_by_project', get_template_by_project, methods=['GET'])
 template_bp.add_url_rule('/<int:template_id>', 'get_template', get_template, methods=['GET'])
+template_bp.add_url_rule('/<int:template_id>/release-enabled', 'set_release_enabled', set_release_enabled, methods=['PUT'])
 template_bp.add_url_rule('/<int:template_id>', 'update_template', update_template, methods=['PUT'])
 template_bp.add_url_rule('/<int:template_id>', 'delete_template', delete_template, methods=['DELETE'])
 
@@ -82,7 +84,7 @@ agent_bp.add_url_rule('/<int:agent_id>/docker-cache', 'get_docker_cache_size', g
 
 # ─── 构建 ─────────────────────────────────────────────────────
 from modules.cicd.api.build_api import (
-    list_builds, trigger_build, get_build,
+    list_builds, trigger_build, trigger_release, get_build,
     cancel_build, rerun_build, build_code_dirs, build_configure_dirs,
     stream_build, stream_build_steps_sse,
     proxy_build_log, env_cicd_view, list_branches, list_services, env_builds_stream,
@@ -91,6 +93,7 @@ from modules.cicd.api.build_api import (
 
 build_bp.add_url_rule('', 'list_builds', list_builds, methods=['GET'])
 build_bp.add_url_rule('/trigger', 'trigger_build', trigger_build, methods=['POST'])
+build_bp.add_url_rule('/trigger-release', 'trigger_release', trigger_release, methods=['POST'])
 build_bp.add_url_rule('/<int:build_id>', 'get_build', get_build, methods=['GET'])
 build_bp.add_url_rule('/<int:build_id>/cancel', 'cancel_build', cancel_build, methods=['POST'])
 build_bp.add_url_rule('/<int:build_id>/rerun', 'rerun_build', rerun_build, methods=['POST'])

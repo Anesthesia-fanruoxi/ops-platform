@@ -114,9 +114,69 @@
   overflow: hidden;
   display: flex;
 }
-.build-dialog .el-dialog__body .build-two-col {
+.build-dialog .el-dialog__body .build-two-col,
+.build-dialog .el-dialog__body .build-one-click {
   flex: 1;
   min-height: 0;
+}
+.build-one-click {
+  overflow: auto;
+  padding-right: 4px;
+}
+.build-one-click-hint {
+  color: #909399;
+  font-size: 12px;
+  margin: 0 0 10px;
+}
+.build-one-click-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid #ebeef5;
+}
+.build-one-click-scope { color: #909399; font-size: 12px; }
+.one-click-confirm-box { width: 460px; }
+.one-click-confirm-box .el-message-box__message { color: #303133; }
+.one-click-confirm-env {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+}
+.one-click-confirm-lead {
+  margin: 0 0 12px;
+  color: #303133;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.one-click-confirm ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #c0c4cc;
+  border-radius: 4px;
+}
+.one-click-confirm li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 11px 14px;
+  border-top: 1px solid #dcdfe6;
+}
+.one-click-confirm li:first-child { border-top: 0; }
+.one-click-confirm li strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+}
+.one-click-confirm-branch {
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2d3d;
 }
 .build-dialog .el-dialog__footer {
   flex-shrink: 0;

@@ -90,17 +90,56 @@ window.SvcTemplate = `
   <!-- 工具栏下方整体内容框：卡片多时仅在框内滚动，工具栏/分割线始终可见 -->
   <div class="svc-main-scroll">
   <!-- 快捷部署弹窗（与环境信息页构建弹窗一致：分支/最近使用/服务范围/类型） -->
-  <el-dialog v-model="buildDialogVisible" :title="'构建' + (buildType === 'h5' ? 'H5' : (buildType === 'frontend' ? '前端' : '后端')) + ' - ' + (selectedProject || '') + '-' + (selectedEnv || '')"
+  <el-dialog v-model="buildDialogVisible" :title="buildDialogTitleText"
              width="810px" top="10vh" class="build-dialog" :close-on-click-modal="false">
-    <div class="build-two-col" :style="{ flexDirection: multiBuildMode ? 'row-reverse' : 'row' }">
+    <div v-if="releaseDialogEmpty" class="svc-col-empty" style="padding:72px 8px;text-align:center;line-height:1.8">
+      当前流程没有已启用的构建类型。<br>请到流程模板中打开要发版的类型。
+    </div>
+    <div v-else-if="oneClickMode" class="build-one-click">
+      <div class="build-col-head">
+        <span class="build-col-title">一键发版</span>
+        <el-radio-group v-model="buildType" size="small" @change="onDeployTypeChange">
+          <el-radio-button v-if="showReleaseType('backend')" value="backend">后端</el-radio-button>
+          <el-radio-button v-if="showReleaseType('frontend')" value="frontend">前端</el-radio-button>
+          <el-radio-button v-if="showReleaseType('h5')" value="h5">H5</el-radio-button>
+          <el-radio-button v-if="canOneClick" value="all">一键发版</el-radio-button>
+        </el-radio-group>
+      </div>
+      <div class="build-one-click-hint">只触发已启用的类型。分支默认用上一次发版的分支，没有记录时用 master。</div>
+      <div v-for="type in releaseTypes" :key="type" class="build-one-click-row">
+        <strong>[[ releaseTypeLabel(type) ]]</strong>
+        <el-select v-model="oneClickBranch[type]" filterable allow-create default-first-option size="small" :loading="oneClickLoading[type]" placeholder="默认分支">
+          <el-option v-for="b in oneClickOptions[type]" :key="type + '-' + b" :label="b" :value="b" />
+        </el-select>
+        <span class="build-one-click-scope">[[ type === 'backend' ? ('发布 ' + selectedServiceCount + ' 个服务') : ('发布到 ' + (type === 'h5' ? 'h5' : 'web') + ' 目录') ]]</span>
+      </div>
+      <div v-if="releaseTypes.includes('backend')" class="svc-service-list" style="margin-top:8px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+          <span style="color:#606266;font-size:13px">已选 [[ selectedServiceCount ]] / [[ serviceOptions.length ]] 个服务</span>
+          <el-switch :model-value="allServicesChecked" @change="toggleAllServices" active-text="全部勾选" size="small" />
+        </div>
+        <div v-if="!serviceOptions.length" class="svc-col-loading">[[ servicesLoaded ? '暂未配置服务' : '加载中...' ]]</div>
+        <div v-for="s in serviceOptions" :key="'oc-' + s" class="svc-service-item">
+          <span style="font-family:monospace;font-size:13px">[[ s ]]</span>
+          <el-switch v-model="serviceToggles[s]" size="small" />
+        </div>
+      </div>
+      <div v-if="releaseTypes.includes('backend')" style="display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:10px;border-top:1px dashed #ebeef5;flex-wrap:wrap">
+        <el-switch v-model="buildFixedIp" size="small" />
+        <span style="color:#606266;font-size:13px">本次发版绑定固定IP出口</span>
+        <span style="color:#909399;font-size:11.5px">默认不绑定，仅本次生效</span>
+      </div>
+    </div>
+    <div v-else class="build-two-col" :style="{ flexDirection: multiBuildMode ? 'row-reverse' : 'row' }">
       <!-- 左栏：分支 -->
       <div class="build-col">
         <div class="build-col-head">
           <span class="build-col-title">分支</span>
           <el-radio-group v-model="buildType" size="small" @change="onDeployTypeChange">
-            <el-radio-button value="backend">后端</el-radio-button>
-            <el-radio-button value="frontend">前端</el-radio-button>
-            <el-radio-button value="h5">H5</el-radio-button>
+            <el-radio-button v-if="showReleaseType('backend')" value="backend">后端</el-radio-button>
+            <el-radio-button v-if="showReleaseType('frontend')" value="frontend">前端</el-radio-button>
+            <el-radio-button v-if="showReleaseType('h5')" value="h5">H5</el-radio-button>
+            <el-radio-button v-if="canOneClick" value="all">一键发版</el-radio-button>
           </el-radio-group>
         </div>
         <div v-if="multiBuildMode && !multiBranchReady" class="svc-col-empty" style="padding:60px 8px;text-align:center;line-height:1.8">
@@ -192,7 +231,7 @@ window.SvcTemplate = `
     </div>
     <template #footer>
       <el-button @click="buildDialogVisible = false">取消</el-button>
-      <el-button type="primary" :loading="buildTriggering" @click="executeBuild">触发构建</el-button>
+      <el-button v-if="!releaseDialogEmpty" type="primary" :loading="buildTriggering" @click="oneClickMode ? confirmOneClick() : executeBuild()">[[ oneClickMode ? '一键发版' : '触发构建' ]]</el-button>
     </template>
   </el-dialog>
 

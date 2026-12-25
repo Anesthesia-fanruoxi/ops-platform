@@ -5,22 +5,52 @@ import json
 from flask import request
 
 from core.response import success_response, error_response
-from core.security import require_permission
+from core.security import require_permission, require_any_permission
 from core.db import db
 from core.audit import record_audit_diff
 from modules.cicd.models import CicdFlowTemplate
 
+_RELEASE_TYPES = ('backend', 'frontend', 'h5')
 
-def _normalize_configs(data):
-    """归一化前后端双份配置（configs: {"backend": {...}, "frontend": {...}}）"""
+
+def _as_bool(value):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        return value.strip().lower() in ('1', 'true', 'yes', 'on')
+    return False
+
+
+def _normalize_type_cfg(raw, previous=None):
+    cfg = dict(raw or {}) if isinstance(raw, dict) else {}
+    if 'release_enabled' in cfg:
+        cfg['release_enabled'] = _as_bool(cfg.get('release_enabled'))
+    elif isinstance(previous, dict) and 'release_enabled' in previous:
+        cfg['release_enabled'] = _as_bool(previous.get('release_enabled'))
+    else:
+        cfg['release_enabled'] = False
+    return cfg
+
+
+def _normalize_configs(data, previous=None):
+    """归一化前后端双份配置（configs: {"backend": {...}, "frontend": {...}, "h5": {...}}）"""
     cfg = data.get('configs') or {}
     if not isinstance(cfg, dict):
         cfg = {}
+    prev = previous if isinstance(previous, dict) else {}
     return {
-        'backend': cfg.get('backend') or {},
-        'frontend': cfg.get('frontend') or {},
-        'h5': cfg.get('h5') or {},
+        'backend': _normalize_type_cfg(cfg.get('backend'), prev.get('backend')),
+        'frontend': _normalize_type_cfg(cfg.get('frontend'), prev.get('frontend')),
+        'h5': _normalize_type_cfg(cfg.get('h5'), prev.get('h5')),
     }
+
+
+def release_enabled_types(template):
+    """返回流程模板里已启用的构建类型。"""
+    cfg = template.configs_dict() if template else {}
+    return [t for t in _RELEASE_TYPES if bool((cfg.get(t) or {}).get('release_enabled'))]
 
 
 @require_permission('page:cicd')
@@ -89,7 +119,7 @@ def update_template(template_id):
 
     # 前后端双份配置（configs JSON）为唯一数据源
     if data.get('configs') is not None:
-        tpl.configs = json.dumps(_normalize_configs(data), ensure_ascii=False)
+        tpl.configs = json.dumps(_normalize_configs(data, _old_cfg), ensure_ascii=False)
 
     # 通用字段（configs 为唯一数据源，仅存类型/描述）
     for field in ('project_type', 'description'):
@@ -107,6 +137,44 @@ def update_template(template_id):
     record_audit_diff('template', 'update', tpl.id,
                       _old_cfg.get(_ptype) or {}, _new_cfg.get(_ptype) or {}, fields=_fields)
     return success_response(tpl.to_dict(), '更新成功')
+
+
+@require_any_permission('page:manage', 'page:service_info', 'page:cicd', 'op:cicd_build')
+def get_template_by_project(project_id):
+    """构建弹窗读取该项目已启用的发版类型。"""
+    tpl = CicdFlowTemplate.query.filter_by(project_id=project_id).first()
+    if not tpl:
+        return error_response('该项目未配置 CI/CD 流程模板', 400)
+    types = release_enabled_types(tpl)
+    return success_response({
+        'id': tpl.id,
+        'project_id': tpl.project_id,
+        'release_types': types,
+    })
+
+
+@require_permission('op:cicd_admin')
+def set_release_enabled(template_id):
+    """单独切换某一类型的发版启用，立即生效。"""
+    tpl = CicdFlowTemplate.query.get(template_id)
+    if not tpl:
+        return error_response('模板不存在', 404)
+    data = request.json or {}
+    project_type = data.get('project_type')
+    if project_type not in _RELEASE_TYPES:
+        return error_response('构建类型无效', 400)
+    cfg = tpl.configs_dict()
+    item = dict(cfg.get(project_type) or {})
+    item['release_enabled'] = _as_bool(data.get('release_enabled'))
+    cfg[project_type] = item
+    tpl.configs = json.dumps(cfg, ensure_ascii=False)
+    db.session.commit()
+    return success_response({
+        'id': tpl.id,
+        'project_type': project_type,
+        'release_enabled': item['release_enabled'],
+        'release_types': release_enabled_types(tpl),
+    }, '已更新')
 
 
 @require_permission('op:cicd_admin')

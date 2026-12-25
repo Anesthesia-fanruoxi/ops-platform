@@ -303,6 +303,17 @@ const CicdConfigPage = {
           <el-input :disabled="tplReadonly" v-model="tplForm.configs[tplForm.project_type].notify_webhook_secret" type="password" show-password placeholder="机器人开启「签名校验」时填写，未开启可留空" />
         </el-form-item>
       </template>
+
+      <div class="cicd-section-title">
+        发版启用
+        <div class="cicd-section-hint">只控制当前项目类型。默认关闭。打开后该类型已启用，关闭后该类型未启用。修改立即生效，无需点保存。</div>
+      </div>
+      <el-form-item :label="tplForm.project_type === 'h5' ? 'H5' : (tplForm.project_type === 'frontend' ? '前端' : '后端')">
+        <el-switch :disabled="tplReadonly || releaseSaving"
+                   :model-value="!!(tplForm.configs[tplForm.project_type] && tplForm.configs[tplForm.project_type].release_enabled)"
+                   @change="onReleaseEnabledChange" />
+        <span style="font-size:12px;color:#909399;margin-left:8px">[[ (tplForm.configs[tplForm.project_type] && tplForm.configs[tplForm.project_type].release_enabled) ? '已启用' : '未启用' ]]</span>
+      </el-form-item>
     </el-form>
 
         <template #footer>
@@ -735,6 +746,7 @@ const CicdConfigPage = {
       credentials: [], loadingCreds: false,
       credFormVisible: false, credForm: {},
       tplReadonly: false, credReadonly: false, dfReadonly: false,
+      releaseSaving: false,
       // Dockerfile
       dockerfiles: [], loadingDockers: false,
       dockerFormVisible: false, dockerForm: {},
@@ -857,22 +869,44 @@ const CicdConfigPage = {
     // 前后端双份配置默认值（切换类型只切展示，数据互不覆盖）
     emptyConfigs() {
       return {
-        backend: { language: 'java', git_docker_image: '', git_url: '', git_credential_id: null, build_docker_image: '', build_command: '', artifact_dirs: '', artifact_dir: '', dockerfile_template_id: null, notify_enabled: false, notify_webhook_url: '', notify_webhook_secret: '' },
-        frontend: { language: 'vue', git_docker_image: '', git_url: '', git_credential_id: null, build_docker_image: '', build_command: '', artifact_dirs: '', artifact_dir: '', dockerfile_template_id: null, notify_enabled: false, notify_webhook_url: '', notify_webhook_secret: '' },
-        h5: { language: 'vue', git_docker_image: '', git_url: '', git_credential_id: null, build_docker_image: '', build_command: '', artifact_dirs: '', artifact_dir: '', dockerfile_template_id: null, notify_enabled: false, notify_webhook_url: '', notify_webhook_secret: '' },
+        backend: { language: 'java', git_docker_image: '', git_url: '', git_credential_id: null, build_docker_image: '', build_command: '', artifact_dirs: '', artifact_dir: '', dockerfile_template_id: null, notify_enabled: false, notify_webhook_url: '', notify_webhook_secret: '', release_enabled: false },
+        frontend: { language: 'vue', git_docker_image: '', git_url: '', git_credential_id: null, build_docker_image: '', build_command: '', artifact_dirs: '', artifact_dir: '', dockerfile_template_id: null, notify_enabled: false, notify_webhook_url: '', notify_webhook_secret: '', release_enabled: false },
+        h5: { language: 'vue', git_docker_image: '', git_url: '', git_credential_id: null, build_docker_image: '', build_command: '', artifact_dirs: '', artifact_dir: '', dockerfile_template_id: null, notify_enabled: false, notify_webhook_url: '', notify_webhook_secret: '', release_enabled: false },
       };
     },
     normalizeConfigs(cfg) {
       const d = this.emptyConfigs();
       if (cfg && typeof cfg === 'object') {
-        d.backend = { ...d.backend, ...(cfg.backend || {}) };
-        d.frontend = { ...d.frontend, ...(cfg.frontend || {}) };
-        d.h5 = { ...d.h5, ...(cfg.h5 || {}) };
+        d.backend = { ...d.backend, ...(cfg.backend || {}), release_enabled: !!(cfg.backend && cfg.backend.release_enabled) };
+        d.frontend = { ...d.frontend, ...(cfg.frontend || {}), release_enabled: !!(cfg.frontend && cfg.frontend.release_enabled) };
+        d.h5 = { ...d.h5, ...(cfg.h5 || {}), release_enabled: !!(cfg.h5 && cfg.h5.release_enabled) };
       }
       return d;
     },
     // 切换类型：仅切换展示（configs 双份数据都在，不重置不清空）
     onTplTypeChange() { /* 数据存于 configs[project_type]，切换不动任何值 */ },
+    onReleaseEnabledChange(val) {
+      const type = this.tplForm.project_type;
+      const cfg = this.tplForm.configs[type];
+      if (!cfg) return;
+      const next = !!val;
+      const prev = !!cfg.release_enabled;
+      cfg.release_enabled = next;
+      if (!this.tplForm.id) return;
+      this.releaseSaving = true;
+      ajax('PUT', '/api/cicd/templates/' + this.tplForm.id + '/release-enabled', {
+        project_type: type,
+        release_enabled: next,
+      }, res => {
+        this.releaseSaving = false;
+        if (res.code === 200) {
+          ElementPlus.ElMessage.success(next ? '已启用' : '已设为未启用');
+        } else {
+          cfg.release_enabled = prev;
+          ElementPlus.ElMessage.error(res.msg || '更新失败');
+        }
+      });
+    },
     copyTemplate(row) {
       // 复制模板：列表为精简字段，拉详情保留完整配置（去掉 id/project_id 作为新增）
       ajax('GET', '/api/cicd/templates/' + row.id, null, res => {

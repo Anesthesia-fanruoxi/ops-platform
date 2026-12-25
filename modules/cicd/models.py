@@ -178,12 +178,15 @@ class CicdFlowTemplate(db.Model):
         if not isinstance(cfg, dict):
             cfg = {}
         # Git Docker 镜像默认（新增字段，旧数据缺省补默认，避免表单/详情读取为空）
-        defaults = {'git_docker_image': 'hub.hzbxhd.com/library/git-clone:1.0'}
-        return {
+        defaults = {'git_docker_image': 'hub.hzbxhd.com/library/git-clone:1.0', 'release_enabled': False}
+        merged = {
             'backend': {**defaults, **(cfg.get('backend') or {})},
             'frontend': {**defaults, **(cfg.get('frontend') or {})},
             'h5': {**defaults, **(cfg.get('h5') or {})},
         }
+        for item in merged.values():
+            item['release_enabled'] = bool(item.get('release_enabled'))
+        return merged
 
 
 class BuildAgent(db.Model):

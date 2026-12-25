@@ -125,14 +125,27 @@ const SvcMixinQuickBuild = {
     },
     onDeployTypeChange() {
       if (!this.buildEnv || !this.buildEnv.id) return;
+      if (this.buildType === 'all') {
+        this.loadOneClickContext(this.buildEnv);
+        return;
+      }
       this.openBuildDialog(this.buildEnv, this.buildType);
+    },
+    _afterOneClick(builds) {
+      this.loadEnvs();
+      this.loadServices();
+      (builds || []).forEach(b => this.trackBuild(b));
+      if (builds && builds.length && typeof this.openProgressDrawer === 'function') {
+        this.openProgressDrawer(builds[0]);
+      }
     },
     // 点击构建：立即弹窗（分支 git ls-remote 可能 1s+，异步加载不阻塞弹窗）
     openBuildDialog(row, type) {
-      this.buildType = (type === 'frontend' || type === 'h5') ? type : 'backend';
+      this.buildType = (type === 'frontend' || type === 'h5' || type === 'all') ? type : 'backend';
       this.buildEnv = row;
       if (!row.project_id) { ElementPlus.ElMessage.warning('缺少项目信息'); return; }
 
+      this.resetReleaseState();
       this._initBuildDialog(row);
       this.buildDialogVisible = true;
       this._loadBuildContext(row);
@@ -197,6 +210,8 @@ const SvcMixinQuickBuild = {
           });
         }
         if (!options.length) { this._loadSingleBuildContext(row); return; }
+        this.releaseLoaded = true;
+        this.releaseTypes = ['backend', 'frontend', 'h5'];
         this.multiBuildMode = true;
         this.multiTemplateId = tpl.id;
         this.multiServiceItemMap = map;
@@ -210,13 +225,24 @@ const SvcMixinQuickBuild = {
       }, () => this._loadSingleBuildContext(row));
     },
     _loadSingleBuildContext(row) {
+      this.applyReleaseTypes(row, (ok) => {
+        if (!ok) return;
+        if (this.buildType === 'all') {
+          this.loadOneClickContext(row);
+          return;
+        }
+        this._loadSingleBuildBody(row);
+      });
+    },
+    _loadSingleBuildBody(row) {
+      this.buildBranch = this.lastReleaseBranch(row, this.buildType);
       if (this.buildType === 'backend') this._loadBuildServices(row);
       this.branchLoading = true;
       ajax('GET', '/api/cicd/builds/branches?project_id=' + row.project_id + '&project_type=' + this.buildType, null, (r) => {
         this.branchLoading = false;
         if (r.code === 200) {
           let branches = r.data || [];
-          const lastBranch = (row.builds && row.builds[this.buildType] && row.builds[this.buildType].branch) || '';
+          const lastBranch = this.lastReleaseBranch(row, this.buildType);
           if (lastBranch && !branches.includes(lastBranch)) branches.unshift(lastBranch);
           this.branchOptions = branches;
           this.branchFiltered = branches;
